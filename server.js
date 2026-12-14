@@ -35,6 +35,8 @@ const usageLedger = require('./server/usage');
 const workingMemory = require('./server/working-memory');
 const memoryV2 = require('./server/memory-v2');
 const memoryIndex = require('./server/memory-index');
+const audit = require('./server/audit');
+const workflows = require('./server/workflows');
 const taskContracts = require('./server/tasks');
 const crypto = require('crypto');
 
@@ -146,6 +148,7 @@ function createServer(opts = {}) {
   workingMemory.attachRoot(ROOT);
   // Phase F: migrate the legacy v1 project memory once (v1 is backed up first).
   try { memoryV2.migrateScope('project', ROOT); } catch (_) {}
+  audit.attachRoot(ROOT);
   const scheduledRuns = new Map(); // engine runId -> durable task-run id
   let schedulerPumping = false;
   const emitFor = (runId) => (evt) => {
@@ -205,6 +208,22 @@ function createServer(opts = {}) {
     } catch (_) { /* snapshots are evidence, never a reason to fail a run */ }
   }));
 
+  // Phase G: compact audit trail for cockpit-relevant events. Entries carry
+  // ids and one-line summaries only — never prompt bodies, tool output,
+  // file contents or secrets (audit.append scrubs token shapes as a backstop).
+  unsubscribes.push(onEvent((msg) => {
+    try {
+      if (!msg || !msg.type) return;
+      const refs = { runId: msg.runId || msg.engineRunId || '', taskId: msg.taskId || '', id: msg.id || '' };
+      if (msg.type === 'run-done') audit.append({ kind: 'run.done', actor: 'agent', summary: 'Run finished' + (msg.usage && msg.usage.totalTokens ? ' · tokens ' + msg.usage.totalTokens : ''), refs });
+      else if (msg.type === 'run-error') audit.append({ kind: 'run.error', actor: 'agent', summary: 'Run failed: ' + String(msg.error || 'error').slice(0, 200), refs });
+      else if (msg.type === 'run-aborted') audit.append({ kind: 'run.aborted', actor: 'agent', summary: 'Run aborted', refs });
+      else if (msg.type === 'approval-resolved') audit.append({ kind: 'approval.resolved', actor: 'user', summary: 'Approval ' + (msg.approved ? 'approved' : 'denied') + (msg.decision ? ' (' + msg.decision + ')' : ''), refs });
+      else if (msg.type === 'task-created') audit.append({ kind: 'task.created', actor: 'user', summary: 'Task created: ' + String(msg.taskId || (Array.isArray(msg.taskIds) ? msg.taskIds.length + ' tasks' : '')), refs });
+      else if (msg.type === 'task-updated' && msg.status) audit.append({ kind: 'task.' + String(msg.status).slice(0, 30), actor: 'scheduler', summary: 'Task → ' + msg.status, refs });
+      else if (msg.type === 'memory-suggestion') audit.append({ kind: 'memory.suggested', actor: 'agent', summary: 'Memory suggestion awaiting review', refs });
+    } catch (_) {}
+  }));
   /* Optional local API token: when CC_UI_TOKEN is set, mutating requests
    * need X-CC-Token (or ?token=). Loopback binding remains the default guard;
    * the token is for defence-in-depth when the port is forwarded/proxied. */
@@ -997,6 +1016,20 @@ function createServer(opts = {}) {
       try { return sendJson(res, 200, { item: memory.createItem(body.text, body.scope === 'user' ? 'user' : 'project', ROOT, { tags: body.tags || [], source: body.source || 'manual', provenance: body.provenance || 'user' }) }); }
       catch (e) { return sendError(res, 400, String(e.message || e)); }
     }
+    /* ---------------- Cockpit Phase G: typed workflows + audit ------------ */
+    if (p === '/api/workflows' && req.method === 'GET') {
+      return sendJson(res, 200, { workflows: workflows.listWorkflows() });
+    }
+    if (p === '/api/workflows' && req.method === 'POST') {
+      if (!requireAuth(req, res)) return;
+      const body = await readBody(req);
+      try { return sendJson(res, 200, await runWorkflow(String(body.id || ''), body.inputs || {})); }
+      catch (e) { return sendError(res, 400, String(e.message || e)); }
+    }
+    if (p === '/api/audit' && req.method === 'GET') {
+      if (!requireAuth(req, res)) return;
+      return sendJson(res, 200, { entries: audit.list({ limit: Number(q.get('limit') || 100), kind: q.get('kind') || null, since: q.get('since') || null }) });
+    }
     /* ---------------- Cockpit Phase F: memory v2 + measured retrieval ------
      * Typed, evidence-backed records with candidate review, supersession,
      * feedback and export/rollback; lexical BM25 retrieval with explainable
@@ -1064,7 +1097,11 @@ function createServer(opts = {}) {
     if (memV2Cand && req.method === 'POST') {
       if (!requireAuth(req, res)) return;
       const body = await readBody(req).catch(() => ({}));
-      try { return sendJson(res, 200, memoryV2.decideCandidate(decodeURIComponent(memV2Cand[1]), memV2Cand[2], ROOT, body)); }
+      try {
+        const out = memoryV2.decideCandidate(decodeURIComponent(memV2Cand[1]), memV2Cand[2], ROOT, body);
+        if (out && out.ok) audit.append({ kind: 'memory.candidate.' + (out.candidate.status === 'admitted' ? 'admitted' : 'rejected'), actor: 'user', summary: 'Memory candidate ' + out.candidate.status, refs: { candidateId: out.candidate.id, recordId: out.record ? out.record.id : '' } });
+        return sendJson(res, 200, out);
+      }
       catch (e) { return sendError(res, 400, String(e.message || e)); }
     }
     const memV2Item = p.match(/^\/api\/memory\/v2\/items\/([^/]+)(?:\/(feedback))?$/);
@@ -1670,6 +1707,7 @@ function createServer(opts = {}) {
         contextSnapshots: contextSnapshots.exportForRoot(ROOT),
         workingMemory: workingMemory.exportForRoot(),
         memoryV2: memoryV2.exportAll(ROOT),
+        audit: audit.exportForRoot(),
         memory: { project: memory.loadScope('project', ROOT).items, user: memory.loadScope('user', ROOT).items },
         suggestions: suggestionsFor(ROOT).filter((s) => s.status === 'pending'),
         stages: staging.listStages().map((s) => ({ id: s.id, runId: s.runId, path: s.path, tool: s.tool, status: s.status, createdAt: s.createdAt, add: s.add, del: s.del })),
@@ -1739,15 +1777,20 @@ function createServer(opts = {}) {
         const c = memoryV2.wipe(ROOT, { includeUser: scope === 'all' });
         wiped.push('memory-v2 (' + c.records + ' records, ' + c.candidates + ' candidates)');
       };
+      const wipeAudit = () => {
+        const c = audit.clearForRoot(ROOT);
+        wiped.push('audit (' + c.entries + ')');
+      };
       if (scope === 'sessions' || scope === 'all') step('sessions', wipeSessions);
       if (scope === 'tasks' || scope === 'all') step('tasks', wipeTasks);
       if (scope === 'context' || scope === 'all') step('context', wipeContextSnapshots);
       if (scope === 'working-memory' || scope === 'all') step('working-memory', wipeWorkingMemory);
       if (scope === 'memory-v2' || scope === 'all') step('memory-v2', wipeMemoryV2);
+      if (scope === 'audit' || scope === 'all') step('audit', wipeAudit);
       if (scope === 'memory-project' || scope === 'all') step('memory-project', () => wipeMemory('project'));
       if (scope === 'memory-user' || scope === 'all') step('memory-user', () => wipeMemory('user'));
       if (scope === 'all') { step('suggestions', wipeSuggestions); step('telegram', wipeTelegram); step('stages+checkpoints', wipeStagesCheckpoints); }
-      if (!['sessions', 'tasks', 'context', 'working-memory', 'memory-v2', 'memory-project', 'memory-user', 'all'].includes(scope)) return sendError(res, 400, 'unknown scope: ' + scope);
+      if (!['sessions', 'tasks', 'context', 'working-memory', 'memory-v2', 'audit', 'memory-project', 'memory-user', 'all'].includes(scope)) return sendError(res, 400, 'unknown scope: ' + scope);
       broadcast('workspace-changed', { root: ROOT });
       return sendJson(res, 200, { ok: true, wiped, errors: wipeErrors });
     }
@@ -1773,6 +1816,71 @@ function createServer(opts = {}) {
 
   if (opts.onEvent) unsubscribes.push(onEvent(opts.onEvent));
 
+  /* ---- Cockpit Phase G: typed workflow runner + usage summary helper ---- */
+  function usageSummary({ runId = null, taskId = null } = {}) {
+    let selected = taskStore.listRuns();
+    if (runId) selected = selected.filter((r) => r.id === runId);
+    if (taskId) selected = selected.filter((r) => r.taskId === taskId);
+    const leaves = [];
+    const unreported = [];
+    for (const r of selected) {
+      if (!usageLedger.normalizeUsage(r.usage)) { unreported.push(r.id); continue; }
+      const entry = usageLedger.makeEntry(r.usage, { provenance: r.engine === 'cli' ? 'cli' : 'provider' });
+      if (entry) leaves.push(entry);
+    }
+    return { runs: selected.length, withUsage: leaves.length, unreportedRuns: unreported.length, total: usageLedger.sumLeaves(leaves) };
+  }
+
+  async function runWorkflow(id, rawInputs) {
+    const found = workflows.getWorkflow(id);
+    if (!found) throw new Error('unknown workflow: ' + String(id).slice(0, 60));
+    if (!found.described.runnable) throw new Error('workflow ' + id + ' is not runnable here: ' + (found.described.reason || 'capability unavailable'));
+    const inputs = workflows.validateInputs(found.def, rawInputs);
+    audit.append({ kind: 'workflow.run', actor: 'user', summary: 'Workflow ' + id + ' invoked', refs: { workflow: id } });
+    let result;
+    switch (id) {
+      case 'context.inspect': {
+        const git = await wsapi.gitStatus(ROOT).catch(() => null);
+        const built = await contextMod.buildContext({ root: ROOT, prompt: inputs.prompt || '', snapshot: inputs.file ? { filePath: inputs.file } : null, history: [], git });
+        result = { inspect: built.inspect, systemPreview: built.system.slice(0, 4000), provider: 'commandcode', dataDestination: 'api.commandcode.ai' };
+        break;
+      }
+      case 'memory.search':
+        result = memoryIndex.retrieve(memoryV2.allItems(ROOT), inputs.q || '', { limit: inputs.limit || 8, budgetChars: 4000 });
+        break;
+      case 'git.review':
+        result = { git: await wsapi.gitStatus(ROOT).catch((e) => ({ unavailable: true, error: String(e && e.message || e) })) };
+        break;
+      case 'usage.summary':
+        result = usageSummary({ runId: inputs.runId || null, taskId: inputs.taskId || null });
+        break;
+      case 'audit.recent':
+        result = { entries: audit.list({ limit: inputs.limit || 50, kind: inputs.kind || null }) };
+        break;
+      case 'task.create': {
+        const task = taskStore.createTask({ goal: inputs.goal, acceptanceCriteria: [] });
+        broadcast('task-created', { root: ROOT, taskId: task.id });
+        result = { task };
+        break;
+      }
+      case 'task.dispatch': {
+        const queued = [];
+        for (const taskId of inputs.taskIds) {
+          const out = scheduler.queueTask(taskId, {
+            idempotencyKey: 'cockpit:' + taskId + ':' + (taskStore.getTask(taskId)?.planRevision || 1),
+            engine: 'api', mode: inputs.mode || 'agent', permissionProfile: inputs.mode || 'agent',
+          });
+          queued.push({ taskId, run: out.run, created: out.created });
+        }
+        pumpTaskQueue();
+        result = { ok: true, queued };
+        break;
+      }
+      default: throw new Error('workflow has no handler: ' + id);
+    }
+    audit.append({ kind: 'workflow.done', actor: 'server', summary: 'Workflow ' + id + ' completed', refs: { workflow: id } });
+    return { ok: true, id, workflow: found.described, result };
+  }
   const api = {
     startRun, cancelRun, listRuns,
     // Test seams (same pattern as terminal._sessions): drive the stale sweep
@@ -1798,7 +1906,7 @@ function createServer(opts = {}) {
     },
     telegramState: () => telegramState(),
     telegramCtl: (body) => telegramCtl(body),
-    sessions, staging, terminal, memory, taskStore, scheduler, capabilities, contextSnapshots, workingMemory, memoryV2, memoryIndex,
+    sessions, staging, terminal, memory, taskStore, scheduler, capabilities, contextSnapshots, workingMemory, memoryV2, memoryIndex, audit, workflows,
   };
   return {
     server, api, getRoot: api.getRoot, setRoot: api.setRoot,
@@ -1820,6 +1928,7 @@ function createServer(opts = {}) {
       try { taskStore.flushPersist(); } catch (_) {}
       try { contextSnapshots.flushPersist(); } catch (_) {}
       try { workingMemory.flushPersist(); } catch (_) {}
+      try { audit.flushPersist(); } catch (_) {}
       try { terminal.killAllSessions(); } catch (_) {}
       purgeReplay();
       server.close(() => r());

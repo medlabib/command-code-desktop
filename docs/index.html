@@ -73,7 +73,7 @@
           <span class="badge">License <strong>MIT</strong></span>
           <span class="badge">Node <strong>18+</strong></span>
           <span class="badge">Tests <strong>338 passing / 339 specs</strong></span>
-          <span class="badge">Coverage <strong>99.4%</strong> application lines</span>
+          <span class="badge">Coverage <strong>99.5%</strong> application lines</span>
           <span class="badge">Renderer <strong>React + TypeScript + Vite</strong></span>
           <span class="badge">Desktop <strong>Electron</strong></span>
         </div>
@@ -284,6 +284,8 @@ npm run dist:dir  # unpacked build for smoke-testing</code></pre>
           <article class="module"><h3><code>server/working-memory.js</code></h3><p>Cockpit Phase E: bounded per-run working memory (facts, decisions, file refs, next steps) with explicit invalidation reasons, secret filtering on write, minimized handoff packages, lexical retrieval with explainable scores and measured latency, restart hydration, export and scoped wipe.</p></article>
           <article class="module"><h3><code>server/memory-v2.js</code></h3><p>Cockpit Phase F: typed, evidence-backed persistent memory with reversible v1 migration (backup + rollback), candidate review/admission, supersession chains, feedback, links and per-item forget/export/wipe. Secret-shaped text is refused at every write.</p></article>
           <article class="module"><h3><code>server/memory-index.js</code></h3><p>Cockpit Phase F measured retrieval: BM25-style lexical scoring with explainable reason components (bm25, recency, type/scope weight, feedback bias) and abstention on no lexical evidence; an optional inverted index and a benchmark comparing scan vs index paths.</p></article>
+          <article class="module"><h3><code>server/workflows.js</code></h3><p>Cockpit Phase G: server-owned typed workflow registry behind the Cockpit palette — explicit operations with validated inputs and capability-honest runnability, never an arbitrary slash-string passthrough.</p></article>
+          <article class="module"><h3><code>server/audit.js</code></h3><p>Cockpit Phase G: bounded, secret-scrubbed audit trail of cockpit actions and outcomes (task/run/approval/workflow/memory decisions) with export and scoped wipe.</p></article>
           <article class="module"><h3><code>renderer/</code></h3><p>React/TypeScript/Vite product UI: App shell, API/SSE client, CodeMirror editor, DiffView, sanitized Markdown, AgentThread, xterm terminal.</p></article>
           <article class="module"><h3><code>public/</code></h3><p>Dependency-free fallback UI with equivalent safety, auth, restore, staging, memory, context, diagnostics, and terminal surfaces (no rich editor/per-hunk React parity).</p></article>
           <article class="module"><h3><code>electron/</code></h3><p>Hardened main process and five-member preload bridge; tray close-to-tray, single instance, sender-validated IPC, full quit teardown.</p></article>
@@ -415,7 +417,7 @@ npm run desktop</code></pre>
             <tr><td>integration</td><td>HTTP/SSE/static/auth/body/query/method/cache and live route behaviour</td></tr>
           </tbody>
         </table>
-        <p><strong>Coverage:</strong> 99.4% executed non-empty lines across <code>server.js</code>, <code>server/*.js</code>, and <code>electron/*.js</code>, measured from V8 coverage produced by the normal <code>npm test</code> chain. Reproduce it with <code>npm run coverage</code>. Renderer/public browser code is excluded from that Node-side figure.</p>
+        <p><strong>Coverage:</strong> 99.5% executed non-empty lines across <code>server.js</code>, <code>server/*.js</code>, and <code>electron/*.js</code>, measured from V8 coverage produced by the normal <code>npm test</code> chain. Reproduce it with <code>npm run coverage</code>. Renderer/public browser code is excluded from that Node-side figure.</p>
       </section>
 
       <section id="releases">

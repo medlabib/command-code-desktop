@@ -16,8 +16,8 @@
   <img alt="TypeScript" src="https://img.shields.io/badge/TypeScript-3178C6?logo=typescript&logoColor=white" />
   <img alt="React" src="https://img.shields.io/badge/React-20232A?logo=react&logoColor=61DAFB" />
   <img alt="Electron" src="https://img.shields.io/badge/Electron-47848F?logo=electron&logoColor=white" />
-  <img alt="358 specs · 357 passing · 1 skipped" src="https://img.shields.io/badge/tests-357%20passing-brightgreen" />
-  <img alt="Application line coverage 99.4 percent" src="https://img.shields.io/badge/coverage-99.4%25-brightgreen" />
+  <img alt="362 specs · 361 passing · 1 skipped" src="https://img.shields.io/badge/tests-361%20passing-brightgreen" />
+  <img alt="Application line coverage 99.5 percent" src="https://img.shields.io/badge/coverage-99.5%25-brightgreen" />
   <img alt="CI" src="https://github.com/command-code/command-code-desktop/actions/workflows/ci.yml/badge.svg" />
   <img alt="Windows release" src="https://github.com/command-code/command-code-desktop/actions/workflows/release.yml/badge.svg" />
 </p>
@@ -244,11 +244,11 @@ local app state.
 | Providers | Command Code Provider API, Anthropic Messages, OpenAI-compatible Chat/Responses, Google Gemini, Command Code CLI NDJSON |
 | Integrations | Git worktrees, MCP registry, Telegram Bot API long polling |
 | Tests | 20 suites · 339 specs · 338 passing · 1 skip |
-| Coverage | 99.4% executed lines across `server.js`, `server/`, and `electron/` (Node V8 coverage; run `npm run coverage`) |
+| Coverage | 99.5% executed lines across `server.js`, `server/`, and `electron/` (Node V8 coverage; run `npm run coverage`) |
 
 ### Coverage note
 
-The 99.4% figure is an executed-line measurement from the normal in-process
+The 99.5% figure is an executed-line measurement from the normal in-process
 test chain (`npm test` with `NODE_V8_COVERAGE`), reproduced by
 `node scripts/coverage.js`. Renderer and legacy-browser code are excluded
 because they are not executed by the Node suites. `electron/preload.js`
@@ -283,6 +283,8 @@ own bridge.
 | `server/working-memory.js` | Cockpit Phase E bounded per-run working set: invalidation, minimized handoff packages, lexical retrieval with explainable scores + measured latency, restart hydration |
 | `server/memory-v2.js` | Cockpit Phase F typed, evidence-backed persistent memory: v1 migration with backup/rollback, candidate review, supersession, feedback, export/wipe |
 | `server/memory-index.js` | Cockpit Phase F measured retrieval: BM25-style lexical scoring with explainable reasons + abstention, optional inverted index, benchmark comparing both paths |
+| `server/workflows.js` | Cockpit Phase G typed workflow registry (validated inputs, capability honesty) powering the Cockpit palette |
+| `server/audit.js` | Cockpit Phase G bounded, secret-scrubbed audit log of cockpit actions/outcomes (export/wipe) |
 | `renderer/` | Product React workbench (`renderer/` → `dist/`) |
 | `public/` | Safety-complete no-build fallback shell |
 | `electron/` | Desktop shell: tray, dialogs, hotkeys, single-instance, teardown |

@@ -388,3 +388,6 @@ button:focus-visible, .tab:focus-visible, .pal-item:focus-visible { border-radiu
   .cockpit-draft-title { flex-wrap: wrap; }
   .cockpit-draft-title input { flex: 1 1 180px; }
 }
+
+.cockpit-input { width: 100%; margin-top: 4px; padding: 6px 8px; border-radius: 6px; border: 1px solid rgba(148, 163, 184, 0.3); background: rgba(15, 23, 42, 0.55); color: inherit; font: inherit; }
+.cockpit-wf-result { margin-top: 10px; max-height: 220px; overflow: auto; padding: 10px; border-radius: 8px; background: rgba(2, 6, 23, 0.6); border: 1px solid rgba(148, 163, 184, 0.2); font-size: 12px; line-height: 1.45; white-space: pre-wrap; word-break: break-word; }

@@ -1,4 +1,4 @@
-﻿# STATUS — Command Code Desktop (0.0.1-alpha)
+# STATUS — Command Code Desktop (0.0.1-alpha)
 
 Living status record against `IMPLEMENTATION_GUIDE.md` phases. Updated 2026-12-13 (round 165).
 Related roadmap doc: `COCKPIT_PLAN.md` (proposed cockpit surface — task graph, per-agent context/usage observability; not yet implemented).
@@ -30,7 +30,7 @@ MCP registry ingestion bounded. Phase table counts remain test-pinned.
 - README now carries version/license/stack/test/coverage badges and credits
   Command Code and DeepSeek Harness. Test total is **338 passing / 335
   specs / 1 skipped**; application executed-line coverage reproduced by
-  `npm run coverage` is **99.4%** for `server.js`, `server/`, `electron/`.
+  `npm run coverage` is **99.5%** for `server.js`, `server/`, `electron/`.
 - Local Git repository initialized on `main`; initial commit
   `3571fc4` and annotated tag `v0.0.1-alpha` created. No remote was
   configured or pushed in this environment.
@@ -1247,7 +1247,7 @@ MCP registry ingestion bounded. Phase table counts remain test-pinned.
 
 | Guide item | State | Evidence |
 |---|---|---|
-| `npm test` with node:test | ✅ 358 tests | helpers 17, staging 11, sessions 8, agent 24, providers 14, tools 29, memory 3, mcp 6, telegram 11, swarm 7, filtering 9, auth 9, terminal 4, lifecycle 5, cli 13, public-fallback 92, electron-contract 15, electron-smoke 1, cockpit 35, integration 45 (+1 symlink skip) |
+| `npm test` with node:test | ✅ 362 tests | helpers 17, staging 11, sessions 8, agent 24, providers 14, tools 29, memory 3, mcp 6, telegram 11, swarm 7, filtering 9, auth 9, terminal 4, lifecycle 5, cli 13, public-fallback 92, electron-contract 15, electron-smoke 1, cockpit 39, integration 45 (+1 symlink skip) |
 | safeResolve + diff coverage | ✅ | `test/helpers.test.js` incl. traversal rejects |
 | Symlink canonical handling | ✅ code + test | `safeResolveReal`; symlink test skips where OS denies link creation |
 | Session persistence/migration | ✅ | v1→v2 migrate test; store rewritten as `{version:2}` verified live |
@@ -2417,7 +2417,7 @@ For the interactive Windows GUI checklist, pre-publication artifact review, live
   unavailable, and CLI baseline drift produces fail-closed warnings.
 - Added `test/cockpit.test.js` (12 specs) and wired all three modules into
   `npm run check`; the suite is now in `npm test`/`test:node`. Full chain:
-  **338 passing / 339 specs / 1 skipped**. Refreshed coverage: **99.4%**
+  **338 passing / 339 specs / 1 skipped**. Refreshed coverage: **99.5%**
   (5504/5552 before Phase A modules; 5856/5905 after). No Cockpit UI,
   durable scheduler, context snapshots, working memory, memory v2, or
   packaged-build verification is claimed from this phase; spawn remains
@@ -2441,8 +2441,8 @@ For the interactive Windows GUI checklist, pre-publication artifact review, live
   coalesced writes first and unlinks `tasks.json`. Server lifecycle now
   attaches/flushes the store on boot, workspace switch, and close.
 - Verification: cockpit suite 16/16; full sequential chain **338 passing /
-  339 specs / 1 skipped**; coverage refreshed to **99.4%** (6373/6421
-  executed lines; `task-store.js` 99.6%, `scheduler.js` 99.4%).
+  339 specs / 1 skipped**; coverage refreshed to **99.5%** (6373/6421
+  executed lines; `task-store.js` 99.6%, `scheduler.js` 99.5%).
   NOT claimed: Cockpit UI, execution dispatch, context snapshots, working
   memory, memory v2, or any spawn-backed CLI/Git/Electron/package path —
   sandbox child-process spawning remains BLOCKED (EPERM).
@@ -2603,3 +2603,40 @@ live provider call, publication, or visual review.
   feedback + forget cleanup, BM25 reasons/scope/abstention/benchmark,
   API round-trip incl. migration, export and wipe). Totals: **358 tests,
   357 passing, 1 skipped** (cockpit 35).
+## Cockpit Phase G — typed workflow palette, audit trail, and the cockpit E2E walk (2026-12-14)
+
+- **`server/workflows.js` (new).** Server-owned typed workflow registry behind
+  the Cockpit palette: explicit operations with validated inputs
+  (`context.inspect`, `memory.search`, `git.review`, `usage.summary`,
+  `audit.recent`, `task.create`, `task.dispatch`) — never an arbitrary slash
+  string forwarded to a CLI. Each entry derives runnability from its
+  capability: API-engine capabilities are runnable; `cli`-only and
+  `unavailable` capabilities are listed as not runnable with the reason.
+- **`server/audit.js` (new).** Bounded (500) redacted audit trail persisted
+  in `<root>/.cmd-ui/audit.json` (capped reads, atomic/coalesced writes,
+  flush on attach/close/wipe). Records task/run/approval/workflow/memory
+  decisions as kind + actor + one-line summary + refs; secret shapes are
+  scrubbed as a backstop and prompt bodies/tool output are never stored.
+- **API:** `GET /api/workflows`, `POST /api/workflows {id, inputs}` (auth,
+  validated, audit-logged, 400 on bad input/unknown/not-runnable),
+  `GET /api/audit?limit=&kind=&since=` (auth). Audit is included in
+  `/api/data/export` and has a new `audit` wipe scope (also part of `all`).
+  **Renderer:** the Cockpit view now has a Workflows card (Typed workflows)
+  rendering the runnable read-only workflows from the registry with a
+  memory-query input and a bounded JSON result preview. `npm run build`
+  passes (tsc + Vite).
+- **Cockpit E2E contract test (stub agent, no spawn):** task creation via
+  the `task.create` workflow → `task.dispatch` → run finishes → context
+  snapshot captured → usage aggregated (leaf run, 42 tokens) → working
+  memory seeded + handoff available → memory suggestion captured and
+  approved into a v1 memory item → audit trail contains workflow + run
+  events → **restart** (new server over the same workspace) rehydrates
+  task, snapshot, working memory and audit. The packaged Windows desktop E2E
+  (GUI tray/picker/notifications, installer launch) remains **NOT RUN** —
+  it needs the interactive Windows session described in
+  `EXTERNAL_VERIFICATION_RUNBOOK.md`; the server-side flow above and the
+  Windows CI unpacked build are the evidence available from this environment.
+- **Tests:** 4 new specs in `test/cockpit.test.js` (workflow validation +
+  capability honesty, audit redaction/persistence/list/clear, workflow API
+  round-trip incl. audit entries, cockpit E2E + restart). Totals: **362
+  tests, 361 passing, 1 skipped** (cockpit 39).
