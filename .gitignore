@@ -1,0 +1,21 @@
+# App runtime state (sessions, memory, telegram audit — contains chat IDs)
+.cmd-ui/
+# Generated fixture workspace
+test/fixture-workspace/
+# Build outputs
+dist/
+dist-app/
+# Dependencies & caches
+node_modules/
+.npm-cache/
+# Local coverage output
+.coverage-raw/
+coverage/
+.nyc_output/
+# Probe leftovers
+.slice-*.txt
+.r6-stage.txt
+.tmp-sanity.cjs
+hello.txt
+# Packaged icons are generated but tracked; keep them:
+# (assets/icon.png, assets/icon.ico intentionally NOT ignored)
