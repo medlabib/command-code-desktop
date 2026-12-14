@@ -1,0 +1,456 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="description" content="Command Code Desktop documentation: editor-first coding-agent workspace, architecture, APIs, security, Telegram, testing and releases." />
+  <title>Command Code Desktop — Documentation</title>
+  <link rel="icon" href="assets/cmdc.svg" type="image/svg+xml" />
+  <link rel="stylesheet" href="assets/style.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <a class="brand" href="#top"><img src="assets/cmdc.svg" alt="" /> Command Code Desktop</a>
+      <nav aria-label="Primary">
+        <a href="#quick-start">Quick start</a>
+        <a href="#architecture">Architecture</a>
+        <a href="#api">API</a>
+        <a href="#security">Security</a>
+        <a href="#development">Development</a>
+        <a href="#releases">Releases</a>
+      </nav>
+    </div>
+  </header>
+
+  <div class="layout" id="top">
+    <sidebar>
+      <nav aria-label="Documentation sections">
+        <div class="side-title">Getting started</div>
+        <a href="#overview">Overview</a>
+        <a href="#quick-start">Installation &amp; launch</a>
+        <a href="#workbench">Workbench UI</a>
+        <a href="#desktop">Desktop &amp; Telegram</a>
+
+        <div class="side-title">Agent system</div>
+        <a href="#modes">Modes &amp; engines</a>
+        <a href="#providers">Providers &amp; models</a>
+        <a href="#context">Context &amp; memory</a>
+        <a href="#tools">Tools &amp; staging</a>
+        <a href="#swarm">Swarm &amp; Orchestrator</a>
+        <a href="#mcp-skills">MCP &amp; Skills</a>
+
+        <div class="side-title">Reference</div>
+        <a href="#architecture">Architecture &amp; modules</a>
+        <a href="#api">HTTP &amp; SSE API</a>
+        <a href="#events">Event contract</a>
+        <a href="#configuration">Configuration</a>
+        <a href="#data">Data stores &amp; privacy</a>
+        <a href="#security">Security model</a>
+
+        <div class="side-title">Project</div>
+        <a href="#development">Development</a>
+        <a href="#testing">Tests &amp; coverage</a>
+        <a href="#releases">Versioning &amp; releases</a>
+        <a href="#roadmap">Cockpit roadmap</a>
+        <a href="#limitations">Limitations</a>
+      </nav>
+    </sidebar>
+
+    <main>
+      <div class="hero">
+        <div class="eyebrow">Open-source alpha · v0.0.1-alpha</div>
+        <h1>Command Code Desktop</h1>
+        <p>
+          An editor-first coding-agent workspace for
+          <a href="https://commandcode.ai">Command Code</a>: a CodeMirror editor,
+          supervised agent runs, staged-diff review, context inspection,
+          inspectable memory, Git, terminal sessions, Swarm/Orchestrator modes,
+          and Telegram remote control — as an Electron desktop app or in the browser.
+        </p>
+        <div class="badges" aria-label="Project facts">
+          <span class="badge">Version <strong>0.0.1-alpha</strong></span>
+          <span class="badge">License <strong>MIT</strong></span>
+          <span class="badge">Node <strong>18+</strong></span>
+          <span class="badge">Tests <strong>338 passing / 339 specs</strong></span>
+          <span class="badge">Coverage <strong>99.3%</strong> application lines</span>
+          <span class="badge">Renderer <strong>React + TypeScript + Vite</strong></span>
+          <span class="badge">Desktop <strong>Electron</strong></span>
+        </div>
+        <p>
+          Built with <a href="https://github.com/deepseek-ai/deepseek-harness">DeepSeek Harness</a>
+          and <a href="https://commandcode.ai">Command Code</a>.
+        </p>
+      </div>
+
+      <section id="overview">
+        <h2>Overview</h2>
+        <p class="lead">
+          Command Code Desktop is not a fork of a proprietary coding-agent UI. It is an
+          independent workspace around the Command Code Provider API and CLI. The app owns
+          planning, context assembly, tool permissions, staged edits, approvals, checkpoints,
+          verification, sessions, memory, and auditability on the local machine.
+        </p>
+        <div class="grid">
+          <article class="card">
+            <h3>Supervised by default</h3>
+            <p>The app-owned API engine stages edits for review and asks before shell commands. Server-side policy—not renderer buttons—is authoritative.</p>
+          </article>
+          <article class="card">
+            <h3>Transparent context</h3>
+            <p>Instructions, Git state, open files, selections, memory, and history are budgeted and inspectable before they reach a model.</p>
+          </article>
+          <article class="card">
+            <h3>Replayable history</h3>
+            <p>Sessions persist messages and a bounded event timeline, so tool calls, approvals, edits, and outcomes survive restart.</p>
+          </article>
+          <article class="card">
+            <h3>Local-first</h3>
+            <p>The server binds to loopback. Workspace data stays under <code>.cmd-ui/</code>; credentials are read at runtime and never persisted by the app.</p>
+          </article>
+        </div>
+      </section>
+
+      <section id="quick-start">
+        <h2>Installation &amp; launch</h2>
+        <h3>From source</h3>
+        <pre><code>git clone &lt;repository-url&gt;
+cd command-code-desktop
+npm ci
+npm run build
+npm start</code></pre>
+        <p>Open <code>http://127.0.0.1:5173</code>. On Windows, <code>start.bat</code> launches the web UI and <code>start-desktop.bat</code> launches Electron; both rebuild the renderer only when sources are newer than <code>dist/</code>.</p>
+
+        <h3>Desktop app</h3>
+        <pre><code>npm run desktop</code></pre>
+        <p>Electron hosts the same Node server in-process and opens it in a hardened window. Closing the window hides it to the tray; use tray → Quit for full teardown.</p>
+
+        <h3>Windows executable</h3>
+        <p>Tagged releases produce an NSIS installer and portable executable on GitHub Releases. Locally:</p>
+        <pre><code>npm run dist      # build renderer, then Windows installer (.exe) + portable exe
+npm run dist:dir  # unpacked build for smoke-testing</code></pre>
+
+        <div class="callout warn">
+          <strong>Alpha note:</strong> core paths are implemented and heavily tested, but real
+          Electron/CLI/Git/Telegram end-to-end smoke runs require a normal shell. A sandboxed
+          environment that blocks child-process spawning cannot honestly verify those paths.
+        </div>
+      </section>
+
+      <section id="workbench">
+        <h2>Workbench UI</h2>
+        <table>
+          <thead><tr><th>Surface</th><th>Responsibility</th></tr></thead>
+          <tbody>
+            <tr><td>Top bar</td><td>Workspace, branch, run status, model picker, mode/engine controls, auth state.</td></tr>
+            <tr><td>Activity rail &amp; sidebar</td><td>Explorer, Search, Source Control, Sessions, Memory, and Settings views; persisted, resizable layout.</td></tr>
+            <tr><td>Editor center</td><td>CodeMirror 6 tabs, dirty state, save, search, language highlighting, oversized read-only range tabs, and diff review.</td></tr>
+            <tr><td>Agent pane</td><td>Markdown thread, collapsible tool cards, staged-edit approvals, run summaries, attachments, and approval countdowns.</td></tr>
+            <tr><td>Bottom panel</td><td>xterm terminal, diagnostics/problems, test output, and context/output streams.</td></tr>
+            <tr><td>Settings</td><td>Providers, data destinations, token, Telegram pairing, Skills/MCP, context inspector, export/wipe.</td></tr>
+          </tbody>
+        </table>
+        <p>Keyboard shortcuts include <code>Ctrl+K</code> palette, <code>Ctrl+P</code> files, <code>Ctrl+S</code> save, <code>Ctrl+`</code> terminal, <code>Ctrl+B</code> sidebar, <code>Ctrl+Tab</code> tab cycling, and <code>Ctrl+1–6</code> activities. Electron adds global <code>Ctrl+Shift+K</code> and <code>Ctrl+Alt+T</code>.</p>
+        <p>The dependency-free legacy shell in <code>public/</code> remains a safety-complete fallback when <code>dist/</code> is unavailable; launchers and npm scripts build-gate it so stale fallback serving is deliberate, not accidental.</p>
+      </section>
+
+      <section id="desktop">
+        <h2>Desktop &amp; Telegram</h2>
+        <h3>Electron shell</h3>
+        <p>The main process creates the local server, opens a context-isolated BrowserWindow, registers tray and hotkeys, enforces a single instance and navigation lockdown, and validates IPC senders. The preload bridge exposes only <code>isDesktop</code>, <code>pickFolder</code>, <code>notify</code>, <code>onToast</code>, and <code>onHotkey</code>.</p>
+        <h3>Telegram remote control</h3>
+        <p>Set <code>TELEGRAM_BOT_TOKEN</code>, generate a six-character pairing code in Settings or the tray, then send <code>/pair &lt;code&gt;</code> to the bot. Pairing is fail-closed, single-use, and expires after ten minutes by default.</p>
+        <table>
+          <thead><tr><th>Command</th><th>Effect</th></tr></thead>
+          <tbody>
+            <tr><td><code>/run</code>, plain text</td><td>Start a run in the chat default mode.</td></tr>
+            <tr><td><code>/plan</code></td><td>Read-only plan run.</td></tr>
+            <tr><td><code>/yolo</code></td><td>YOLO only when <code>TELEGRAM_ALLOW_YOLO=1</code> on the host.</td></tr>
+            <tr><td><code>/mode</code></td><td>Set this chat's default mode.</td></tr>
+            <tr><td><code>/stop</code></td><td>Stop all active runs.</td></tr>
+            <tr><td><code>/new</code></td><td>Rotate to a fresh per-chat session.</td></tr>
+            <tr><td><code>/status</code>, <code>/sessions</code></td><td>Workspace/auth/run and session summaries.</td></tr>
+            <tr><td><code>/unpair</code></td><td>Forget this chat and its runtime/session mappings.</td></tr>
+          </tbody>
+        </table>
+        <p>Paired chats receive edit notices, inline approval buttons, finish/error/abort notices, and completion summaries. Desktop and Telegram approvals race exactly once; the loser learns the race outcome without rewriting history.</p>
+      </section>
+
+      <section id="modes">
+        <h2>Modes &amp; engines</h2>
+        <table>
+          <thead><tr><th>Mode</th><th>Permission behaviour</th></tr></thead>
+          <tbody>
+            <tr><td>Plan</td><td>Read-only tools enforced at advertisement, agent loop, and executor layers.</td></tr>
+            <tr><td>Agent</td><td>Writes and shell require approval; edits are staged and applied atomically.</td></tr>
+            <tr><td>Accept</td><td>Auto-applies edits and shell; disclosed as YOLO-equivalent in execution.</td></tr>
+            <tr><td>YOLO</td><td>Auto-approves and applies; visibly high risk.</td></tr>
+            <tr><td>Swarm</td><td>Parallel YOLO workers, ideally in isolated Git worktrees; shared-root fallback is disclosed; manual merge review.</td></tr>
+            <tr><td>Orchestrator</td><td>Sequential Agent-mode stages with approvals and per-stage status.</td></tr>
+          </tbody>
+        </table>
+        <h3>API engine</h3>
+        <p>The default engine. The app owns context, planning, tool schemas, approvals, checkpoints, verification, timelines, and memory. This is the safe supervised path.</p>
+        <h3>CLI engine</h3>
+        <p>The real headless Command Code CLI streams NDJSON into normalized UI events. Its session IDs, model/effort selection, resume/fork behaviour, and allowlisted read-only subcommands are preserved. Headless writes/shell require CLI <code>--yolo</code>; the UI labels that instead of implying per-edit parity with the API broker.</p>
+      </section>
+
+      <section id="providers">
+        <h2>Providers &amp; models</h2>
+        <p>All adapters normalize streaming text, tool calls, usage, errors, and cancellation behind <code>listModels()</code>, <code>capabilities()</code>, and <code>stream()</code>.</p>
+        <table>
+          <thead><tr><th>Adapter</th><th>Route / credentials</th></tr></thead>
+          <tbody>
+            <tr><td>Command Code</td><td>Routes by <code>supported_endpoints</code> to <code>/messages</code>, <code>/chat/completions</code>, or opt-in <code>/responses</code>. Key from env or <code>~/.commandcode/auth.json</code>.</td></tr>
+            <tr><td>Anthropic native</td><td>BYOK with <code>ANTHROPIC_API_KEY</code>; destination labelled in Settings.</td></tr>
+            <tr><td>Google native</td><td>BYOK with <code>GEMINI_API_KEY</code> or <code>GOOGLE_API_KEY</code>; destination labelled.</td></tr>
+            <tr><td>Advisory risk scoring</td><td>Opt-in <code>CC_RISK_SCORING=1</code> via <code>/systemone</code>; advisory only, never an approval authority.</td></tr>
+          </tbody>
+        </table>
+        <p>The catalog merges CLI and API sources for 60 seconds after a full-success refresh. Partial failures are disclosed per source; no picker is silently shrunk.</p>
+      </section>
+
+      <section id="context">
+        <h2>Context &amp; memory</h2>
+        <h3>Context pipeline</h3>
+        <ol>
+          <li>Instruction discovery (<code>AGENTS.md</code>, optional Claude/Gemini files, user-level file).</li>
+          <li>Git tri-state (repo / not-a-repo / unavailable—never conflated).</li>
+          <li>Open file and selection, bounded and truncation-marked.</li>
+          <li>Lexical project/user memory retrieval under a character budget.</li>
+          <li>Rolling session summary folded into the system prompt plus a bounded history tail.</li>
+        </ol>
+        <p>The inspector reports each section, token estimate, excluded sensitive path, truncation, dropped history, and summary inclusion. Estimates use chars/4 and are labelled approximate.</p>
+        <h3>Memory</h3>
+        <p>Project memory is workspace-local; user memory is under <code>~/.commandcode/</code>. Items carry IDs, scope, tags, timestamps, and provenance. Secret-looking content is refused. Agent suggestions remain pending until a user approves them; duplicates are normalized and capped. Retrieval is deterministic lexical scoring—no embeddings are claimed.</p>
+      </section>
+
+      <section id="tools">
+        <h2>Tools &amp; staging</h2>
+        <p>The API tool layer includes file read/range/list/search/grep/model-mediated edits, staged writes/deletes, diagnostics, test discovery/execution, Git status/diff, memory suggestion, and approval-gated shell. Sensitive targets and the app's own <code>.cmd-ui</code> state are refused by the executor as defense in depth.</p>
+        <h3>Reviewable edit lifecycle</h3>
+        <ol>
+          <li>Model proposes an edit.</li>
+          <li>App computes before/after diff and captures first-touch checkpoint state.</li>
+          <li>User approves all, applies selected hunks, stages for later, or rejects.</li>
+          <li>Apply checks the current file hash, writes atomically, and records the outcome.</li>
+          <li>Verification and test feedback remain visible in the timeline.</li>
+        </ol>
+        <p>Shell and test commands always require the selected mode's policy. In Agent mode they are command-specific approvals; timeouts never execute.</p>
+      </section>
+
+      <section id="swarm">
+        <h2>Swarm &amp; Orchestrator</h2>
+        <h3>Swarm</h3>
+        <p>A planner emits a bounded task list. Workers run in parallel with per-worker abort controllers and cancellation by ID. Git worktrees isolate edits when available; otherwise shared-root execution is explicitly disclosed. Worker terminals distinguish success, cancellation, and all-failed outcomes. Merge remains manual and reviewable.</p>
+        <h3>Orchestrator</h3>
+        <p>Stages run sequentially in Agent mode. A failed stage stops dependent work rather than poisoning later premises. Aborted and zero-success runs use honest run-aborted/run-error terminals instead of “finished.”</p>
+        <p>Overlap detection correlates workers' reported changed files even without Git. Review payloads include branches, worktree paths, changed files, and next commands when supervision data is available.</p>
+      </section>
+
+      <section id="mcp-skills">
+        <h2>MCP &amp; Skills</h2>
+        <h3>MCP registry</h3>
+        <p><code>.commandcode/mcp.json</code> is parsed through a stat-capped loader, bounded server/tool counts, and namespaced <code>mcp:&lt;server&gt;:&lt;tool&gt;</code> entries with provenance. Permissions default to deny; explicit deny wins over allow. The API engine refuses MCP execution at advertisement and executor layers. Execution belongs to the CLI engine until an in-process client is designed, built, and shell-tested.</p>
+        <h3>Skills</h3>
+        <p>The Skills surface lists installed workspace installations (bounded and sorted) and directs mutation to explicit CLI commands such as <code>cmdc skills add|list|remove</code>. Agents cannot install Skills silently through the UI bridge.</p>
+      </section>
+
+      <section id="architecture">
+        <h2>Architecture &amp; modules</h2>
+        <p class="lead">A zero-runtime-dependency CommonJS server composes small modules behind REST/SSE contracts; React and the legacy shell are two renderers over the same local API.</p>
+        <div class="module-list">
+          <article class="module"><h3><code>server.js</code></h3><p>HTTP factory and standalone entrypoint, REST/SSE routing, auth/CSRF gates, run orchestration, static serving, diagnostics, export/wipe, close teardown.</p></article>
+          <article class="module"><h3><code>server/helpers.js</code></h3><p>JSON/body handling, process spawning, capped/atomic file helpers, path safety, ignored/sensitive classification, LCS diff.</p></article>
+          <article class="module"><h3><code>server/workspace.js</code></h3><p>Bounded tree walks, streaming/range reads, atomic CRUD, search/grep, tri-state Git probes and helpers, worktrees.</p></article>
+          <article class="module"><h3><code>server/providers.js</code></h3><p>SSE parser/plumbing, Command Code routing, Anthropic/Google native adapters, error/usage normalization, advisory risk scoring.</p></article>
+          <article class="module"><h3><code>server/agent.js</code></h3><p>Pipeline context → provider → validate/authorize → execute → verify/summarize; approval broker, deadlines, expiry, hooks, run timeline hooks.</p></article>
+          <article class="module"><h3><code>server/tools.js</code></h3><p>Tool schemas and executors, plan/sensitive/MCP gates, staged edits, diagnostics/test discovery, shell execution.</p></article>
+          <article class="module"><h3><code>server/staging.js</code></h3><p>Stage/checkpoint records, hash preconditions, atomic and per-hunk applies, coalesced bounded persistence.</p></article>
+          <article class="module"><h3><code>server/context.js</code></h3><p>Deterministic context assembly, budget enforcement, exclusion/truncation reporting, summary folding, inspector.</p></article>
+          <article class="module"><h3><code>server/memory.js</code></h3><p>Project/user memory CRUD, lexical retrieval, secret refusal, instruction discovery.</p></article>
+          <article class="module"><h3><code>server/sessions.js</code></h3><p>Versioned sessions, messages, summaries, bounded replayable timelines, compaction, coalesced persistence.</p></article>
+          <article class="module"><h3><code>server/swarm.js</code></h3><p>Planner extraction, bounded worker pool, worktree preparation, cancellation registry, structured review, Orchestrator stages.</p></article>
+          <article class="module"><h3><code>server/cli.js</code></h3><p>Validated headless argv, NDJSON normalization, session resume/fork, models/status, allowlisted read-only subcommands.</p></article>
+          <article class="module"><h3><code>server/telegram.js</code></h3><p>Bot API long polling, fail-closed pairing, per-chat sessions/modes, approval race, notifications, bounded audit log.</p></article>
+          <article class="module"><h3><code>server/terminal.js</code></h3><p>Piped-shell REPL sessions with spawn-aware creation, bounded replay buffers, prune/cap/kill lifecycle.</p></article>
+          <article class="module"><h3><code>server/mcp.js</code></h3><p>Stat-capped config loading, provenance, deny-by-default permissions, execution assertion API.</p></article>
+          <article class="module"><h3><code>server/usage.js</code></h3><p>Cockpit Phase A: normalized per-invocation usage ledger. Parent totals derive from leaf entries only; aggregate entries are excluded to prevent double counting; provenance is explicit and unknown pricing is never invented.</p></article>
+          <article class="module"><h3><code>server/tasks.js</code></h3><p>Cockpit contracts: bounded task/run validation, DAG missing-dependency and cycle checks, deterministic ready/blocked sets, and bounded event-correlation IDs. Durable persistence lives in <code>task-store.js</code> (Phase B).</p></article>
+          <article class="module"><h3><code>server/capabilities.js</code></h3><p>Cockpit Phase A registry: honest engine, permission-tier, destination, and evidence notes for API/CLI workflows. TTY-only actions stay unavailable until verified; CLI baseline drift fails closed into warnings.</p></article>
+          <article class="module"><h3><code>server/task-store.js</code></h3><p>Cockpit Phase B: durable versioned tasks/runs in <code>.cmd-ui/tasks.json</code> with capped reads, atomic/coalesced writes, flush boundaries, bounded retention, orphan recovery, idempotent run creation, export, and scoped wipe.</p></article>
+          <article class="module"><h3><code>server/scheduler.js</code></h3><p>Cockpit Phase B serial-first core: dry-run/plan-next, dependency-gated queueing, idempotency keys, optional cascade cancellation, and fresh-key retry. It transitions records only; agent execution dispatch is a later phase.</p></article>
+          <article class="module"><h3><code>renderer/</code></h3><p>React/TypeScript/Vite product UI: App shell, API/SSE client, CodeMirror editor, DiffView, sanitized Markdown, AgentThread, xterm terminal.</p></article>
+          <article class="module"><h3><code>public/</code></h3><p>Dependency-free fallback UI with equivalent safety, auth, restore, staging, memory, context, diagnostics, and terminal surfaces (no rich editor/per-hunk React parity).</p></article>
+          <article class="module"><h3><code>electron/</code></h3><p>Hardened main process and five-member preload bridge; tray close-to-tray, single instance, sender-validated IPC, full quit teardown.</p></article>
+          <article class="module"><h3><code>scripts/</code></h3><p><code>ensure-build.js</code> build-if-stale gate, <code>make-icons.js</code> SVG→PNG/ICO pipeline, <code>coverage.js</code> executed-line measurement.</p></article>
+        </div>
+      </section>
+
+      <section id="api">
+        <h2>HTTP &amp; SSE API</h2>
+        <p>Base routes are loopback-local. Mutations are token-gated when <code>CC_UI_TOKEN</code> is configured; sensitive reads are gated as documented in <a href="#security">Security</a>.</p>
+        <table>
+          <thead><tr><th>Area</th><th>Representative routes</th></tr></thead>
+          <tbody>
+            <tr><td>Status/models</td><td><code>GET /api/health</code>, <code>/api/status</code>, <code>/api/models</code>, <code>/api/providers</code>, <code>/api/settings</code></td></tr>
+            <tr><td>Workspace/files</td><td><code>GET /api/workspace</code>, <code>/api/files</code>, range/diff/move/mkdir/delete/write</td></tr>
+            <tr><td>Git</td><td><code>/api/git/status|diff|branches|worktrees</code> and explicit mutating actions</td></tr>
+            <tr><td>Sessions</td><td>List/get/create/rename/pin/fork/delete, timeline and summary operations</td></tr>
+            <tr><td>Runs</td><td><code>POST /api/runs</code>, cancel, list, cancel-worker, workers</td></tr>
+            <tr><td>Review</td><td>Stages list/apply/reject/apply-hunks; checkpoints restore</td></tr>
+            <tr><td>Context/memory</td><td><code>POST /api/context/inspect</code>, instructions, memory CRUD/search/suggestions</td></tr>
+            <tr><td>Terminal/diagnostics</td><td>One-shot run, sessions/input/kill, diagnostics, tests</td></tr>
+            <tr><td>Integrations</td><td><code>/api/mcp</code>, <code>/api/skills</code>, <code>/api/cli</code>, Telegram state/audit controls</td></tr>
+            <tr><td>Data</td><td><code>GET /api/data/export</code>, scoped <code>POST /api/data/wipe</code></td></tr>
+            <tr><td>Events</td><td><code>GET /api/events</code> SSE with monotonic sequence IDs and bounded replay</td></tr>
+          </tbody>
+        </table>
+        <div class="callout">
+          Unknown event types are ignored by consumers. New event fields are
+          additive within the current contract; breaking changes require tests
+          and a changelog entry.
+        </div>
+      </section>
+
+      <section id="events">
+        <h2>Event contract</h2>
+        <p>Live events and persisted session timelines share a typed vocabulary. Core families include run lifecycle (<code>run-start</code>, <code>turn-start/end</code>, <code>run-done</code>, <code>run-error</code>, <code>run-aborted</code>, <code>run-summary</code>), tools (<code>tool-start/end</code>), edits/stages, approvals, context, tests, terminal output/exit, Telegram-linked activity, Swarm/Orchestrator stages, and file changes.</p>
+        <p>Honest terminals are a contract: capped runs expose <code>turnLimitReached</code>; CLI failures do not masquerade as done; aborted work emits aborted state; all-failed Swarm/Orchestrator runs emit errors. Restore hydration in both shells must preserve these distinctions.</p>
+        <p>SSE delivery uses monotonic IDs, a bounded replay ring, sequence deduplication, REST resync on reconnect, and eviction of dead clients/hooks. Approvals are intentionally global in the UI switches because hiding one can park a run.</p>
+      </section>
+
+      <section id="configuration">
+        <h2>Configuration</h2>
+        <table>
+          <thead><tr><th>Variable</th><th>Purpose</th></tr></thead>
+          <tbody>
+            <tr><td><code>CC_UI_PORT</code></td><td>Web server port (default 5173); Electron uses an ephemeral port unless set.</td></tr>
+            <tr><td><code>CC_UI_ROOT</code></td><td>Initial desktop workspace.</td></tr>
+            <tr><td><code>CC_UI_MODEL</code></td><td>Default model.</td></tr>
+            <tr><td><code>CC_UI_TOKEN</code></td><td>Local API token for mutations and sensitive reads.</td></tr>
+            <tr><td><code>CC_PREFER_RESPONSES=1</code></td><td>Prefer the Responses route when supported.</td></tr>
+            <tr><td><code>CC_RISK_SCORING=1</code></td><td>Opt-in advisory approval risk scoring.</td></tr>
+            <tr><td><code>CC_APPROVAL_TIMEOUT_MS</code></td><td>Approval expiry; 0 disables.</td></tr>
+            <tr><td><code>CC_RUN_STALE_MS</code></td><td>Silent-run sweep threshold; 0 disables.</td></tr>
+            <tr><td><code>COMMAND_CODE_API_KEY</code> / <code>CMD_API_KEY</code></td><td>Command Code Provider API key.</td></tr>
+            <tr><td><code>ANTHROPIC_API_KEY</code>, <code>GEMINI_API_KEY</code></td><td>Optional native-provider BYOK keys.</td></tr>
+            <tr><td><code>TELEGRAM_BOT_TOKEN</code></td><td>Enables Telegram remote control.</td></tr>
+            <tr><td><code>TELEGRAM_ALLOW_YOLO=1</code></td><td>Explicitly allows Telegram YOLO runs.</td></tr>
+            <tr><td><code>TELEGRAM_PAIR_TTL_MIN</code></td><td>Pairing-code lifetime in minutes.</td></tr>
+            <tr><td><code>CC_TELEGRAM_NOTIFY=0</code></td><td>Disables local-run push notifications to paired chats.</td></tr>
+          </tbody>
+        </table>
+      </section>
+
+      <section id="data">
+        <h2>Data stores &amp; privacy</h2>
+        <table>
+          <thead><tr><th>Store</th><th>Location</th><th>Contents</th></tr></thead>
+          <tbody>
+            <tr><td>Sessions</td><td><code>&lt;workspace&gt;/.cmd-ui/sessions.json</code></td><td>Messages, summaries, timelines, checkpoint refs.</td></tr>
+            <tr><td>Project memory</td><td><code>&lt;workspace&gt;/.cmd-ui/memory.json</code></td><td>Approved project facts.</td></tr>
+            <tr><td>Suggestions</td><td><code>&lt;workspace&gt;/.cmd-ui/memory-suggestions.json</code></td><td>Pending agent-proposed facts.</td></tr>
+            <tr><td>Stages</td><td><code>&lt;workspace&gt;/.cmd-ui/stages.json</code></td><td>Before/after proposed edits and decisions.</td></tr>
+            <tr><td>Checkpoints</td><td><code>&lt;workspace&gt;/.cmd-ui/checkpoints.json</code></td><td>First-touch snapshots for revert.</td></tr>
+            <tr><td>Telegram</td><td><code>&lt;workspace&gt;/.cmd-ui/telegram.json</code> + audit JSONL</td><td>Pairings, chat sessions, audit events without message bodies.</td></tr>
+            <tr><td>User memory</td><td><code>~/.commandcode/ui-memory.json</code></td><td>Cross-workspace approved preferences.</td></tr>
+            <tr><td>Browser</td><td><code>localStorage ccui.*</code></td><td>Layout, last file, preferences, optional token.</td></tr>
+          </tbody>
+        </table>
+        <p>Only the selected model provider receives the inspected context. Telegram is outbound polling only. Credentials are never persisted by the app to sessions, memory, exports, or logs. Export and scoped wipe are available from Settings and the API.</p>
+      </section>
+
+      <section id="security">
+        <h2>Security model</h2>
+        <ul>
+          <li><strong>Loopback by default.</strong> The server binds to <code>127.0.0.1</code>.</li>
+          <li><strong>Token gate.</strong> With <code>CC_UI_TOKEN</code>, all mutations and sensitive reads require the header; a router-level backstop prevents per-route bypasses. Query-token auth is scoped to SSE only.</li>
+          <li><strong>Workspace confinement.</strong> Lexical and symlink-aware checks guard reads/writes; agent tools additionally refuse sensitive paths and app state.</li>
+          <li><strong>Server-side approvals.</strong> Modes, staged edits, shell policy, MCP refusal, and Plan read-only behaviour are enforced outside the renderer.</li>
+          <li><strong>Bounded ingestion.</strong> Request bodies, files, state/config reads, trees, scans, logs, buffers, and timelines have explicit caps and truncation disclosure.</li>
+          <li><strong>Sanitized output.</strong> Markdown is sanitized; the legacy shell renders model text as text/escaped HTML. Error responses strip absolute paths and stack shapes.</li>
+          <li><strong>Electron hardening.</strong> Context isolation, no renderer Node, sandbox, navigation lockdown, sender-validated IPC, single instance, and complete quit teardown.</li>
+          <li><strong>Fail-closed integrations.</strong> Telegram pairing and MCP permissions deny by default; CLI capability differences are labelled.</li>
+        </ul>
+        <div class="callout danger">
+          YOLO, Accept, shared-root Swarm workers, and headless CLI execution can write or run
+          shell commands without per-action approval. Those modes are explicit product choices,
+          never invisible defaults.
+        </div>
+        <p>See <code>SECURITY.md</code> in the repository for private reporting instructions.</p>
+      </section>
+
+      <section id="development">
+        <h2>Development</h2>
+        <pre><code>npm ci
+npm run check
+npm test
+npm run build
+npm run coverage
+npm run desktop</code></pre>
+        <p><code>npm run check</code> syntax-checks every authored server/Electron/script file and runs TypeScript. <code>npm run dev</code> starts Vite for renderer work. <code>npm start</code> and <code>npm run desktop</code> pass through the build-if-stale gate.</p>
+        <h3>Icons</h3>
+        <p><code>assets/cmdc.svg</code> is the brand source. Run <code>node scripts/make-icons.js</code> to regenerate <code>icon.png</code>, <code>icon-1024.png</code>, and the multi-size Windows <code>icon.ico</code>. The script uses headless Edge/Chrome when spawning is available and a bounded pure-Node fallback for this icon's primitives when it is not.</p>
+        <h3>Contributing</h3>
+        <p>See <code>CONTRIBUTING.md</code> and <code>CODE_OF_CONDUCT.md</code> in the repository.</p>
+      </section>
+
+      <section id="testing">
+        <h2>Tests &amp; coverage</h2>
+        <p>The suite contains <strong>339 specs</strong> across 20 files: <strong>338 passing</strong> and 1 platform-specific symlink skip in the recorded environment.</p>
+        <table>
+          <thead><tr><th>Suite</th><th>Focus</th></tr></thead>
+          <tbody>
+            <tr><td>helpers</td><td>paths, spawning, diff bounds, glob safety, atomic/capped IO</td></tr>
+            <tr><td>staging / sessions / memory</td><td>persistence, migration, bounds, flush/wipe behaviour</td></tr>
+            <tr><td>agent / providers / tools / cli</td><td>broker, adapters, tool gates, CLI argv/NDJSON honesty</td></tr>
+            <tr><td>mcp / telegram / swarm</td><td>deny-by-default, pairing/races/audit bounds, planner/worker terminals</td></tr>
+            <tr><td>filtering / auth / terminal / lifecycle</td><td>context honesty, token/CSRF matrix, sessions, timers/hooks/close</td></tr>
+            <tr><td>public-fallback / electron-contract / electron-smoke</td><td>legacy parity and sanitization, preload/IPC/window contract, stubbed Electron boot</td></tr>
+            <tr><td>integration</td><td>HTTP/SSE/static/auth/body/query/method/cache and live route behaviour</td></tr>
+          </tbody>
+        </table>
+        <p><strong>Coverage:</strong> 99.3% executed non-empty lines across <code>server.js</code>, <code>server/*.js</code>, and <code>electron/*.js</code>, measured from V8 coverage produced by the normal <code>npm test</code> chain. Reproduce it with <code>npm run coverage</code>. Renderer/public browser code is excluded from that Node-side figure.</p>
+      </section>
+
+      <section id="releases">
+        <h2>Versioning &amp; releases</h2>
+        <p>The project follows Semantic Versioning while at <code>0.x</code>: breaking changes may occur in minor bumps, and alpha releases are explicitly labelled. Current version: <code>0.0.1-alpha</code>.</p>
+        <ol>
+          <li>Update the version in <code>package.json</code>.</li>
+          <li>Move the <code>CHANGELOG.md</code> “unreleased” material under the matching version heading.</li>
+          <li>Run <code>npm run check</code>, <code>npm test</code>, <code>npm run build</code>, and the relevant smoke tests.</li>
+          <li>Commit and push a tag such as <code>v0.0.1-alpha</code>.</li>
+          <li>The Release workflow builds the NSIS installer and portable executable on Windows and publishes them to the GitHub Release for that tag.</li>
+        </ol>
+        <p>Electron Builder configuration lives under <code>build</code> in <code>package.json</code>. The Windows targets are <code>nsis</code> and <code>portable</code>, both x64, using <code>assets/icon.ico</code>.</p>
+      </section>
+
+      <section id="roadmap">
+        <h2>Cockpit roadmap</h2>
+        <p>The next proposed phase is <strong>Command Code Cockpit</strong>: a supervisable task/run surface with a durable task graph, per-worker context and usage, immutable context snapshots, CLI-capability supervision, fast run working memory, and evidence-backed persistent memory v2.</p>
+        <p><code>COCKPIT_PLAN.md</code> is the roadmap. Phase A contracts (usage ledger, task/DAG validation, capability registry) and the Phase B durable task store + serial scheduler core now exist in code; the Cockpit UI, execution dispatch, context snapshots, working memory, and memory v2 remain later phases. Current Swarm/Orchestrator, context inspector, usage chips, sessions, and memory are the foundation it builds on.</p>
+      </section>
+
+      <section id="limitations">
+        <h2>Known limitations</h2>
+        <ul>
+          <li>Alpha software: APIs and persistence formats may change before 0.1/1.0.</li>
+          <li>Electron binary launch/package and live CLI/Git/Telegram flows require normal-shell verification; this sandbox blocks child-process spawning.</li>
+          <li>Swarm merges are manual by design.</li>
+          <li>Terminal sessions are piped-shell REPLs, not PTYs.</li>
+          <li>Memory retrieval is lexical; token estimates are chars/4 approximations unless a provider reports actual usage.</li>
+          <li>MCP execution is CLI-only; the API engine intentionally refuses it.</li>
+          <li>Native BYOK adapters are code-complete but require user-supplied keys and live verification.</li>
+        </ul>
+      </section>
+    </main>
+  </div>
+
+  <footer>
+    <p>Command Code Desktop · MIT License · Built with DeepSeek Harness and Command Code.</p>
+    <p><a href="https://commandcode.ai">commandcode.ai</a> · <a href="https://github.com/deepseek-ai/deepseek-harness">DeepSeek Harness</a></p>
+  </footer>
+</body>
+</html>

@@ -1,0 +1,45 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test-windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+
+      - name: Install dependencies (clean, fetches Electron binary)
+        run: npm ci
+
+      - name: Syntax + type check
+        run: npm run check
+
+      - name: Test suite
+        run: npm test
+
+      - name: Build renderer
+        run: npm run build
+
+      - name: Spawn-capable smoke (real Git, fixture tests, worktree)
+        run: node scripts/ci-smoke.js
+
+      - name: Build unpacked Windows app (no publish)
+        run: npx electron-builder --win --x64 --dir --publish never
+
+      - name: Upload unpacked app artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: command-code-desktop-unpacked-${{ github.sha }}
+          path: dist-app/win-unpacked
+          if-no-files-found: error

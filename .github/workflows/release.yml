@@ -1,0 +1,42 @@
+name: Release
+
+# Build the Windows NSIS installer (.exe) and portable executable, then
+# publish them to the GitHub Release created for the pushed v* tag.
+# electron-builder infers the owner/repository from the checkout's git
+# remote and uses GITHUB_TOKEN supplied below.
+
+on:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: write
+
+jobs:
+  release-windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+
+      - name: Install dependencies (fetches the Electron binary)
+        run: npm ci
+
+      - name: Regenerate icons from assets/cmdc.svg
+        run: node scripts/make-icons.js
+
+      - name: Build renderer (dist/)
+        run: npm run build
+
+      - name: Run test suite
+        run: npm test
+
+      - name: Build and publish Windows executables
+        run: npx electron-builder --win --x64 --publish always
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}

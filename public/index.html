@@ -1,0 +1,218 @@
+﻿<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Command Code — UI</title>
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='7' fill='%230a0c10'/><text x='16' y='22' font-size='16' text-anchor='middle' fill='%237ee787' font-family='monospace'>%3E_</text></svg>" />
+<link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+<div id="app">
+  <!-- title bar -->
+  <header id="titlebar">
+    <div class="tb-left">
+      <div class="logo"><span class="logo-mark">&gt;_</span> Command&nbsp;Code</div>
+      <div class="tb-project" id="tbProject" title="Workspace root"></div>
+      <button class="tb-btn" id="btnPaletteTop" title="Command palette (Ctrl+K)">⌘K</button>
+      <button class="tb-btn" id="btnOpenFolder" title="Open another folder as workspace">Open folder…</button>
+    </div>
+    <div class="tb-center">
+      <div class="mode-switch" id="modeSwitch" role="tablist" aria-label="Agent mode">
+        <button data-mode="plan" title="Plan: read-only, produces a plan">Plan</button>
+        <button data-mode="agent" class="on" title="Agent: edits with your approval">Agent</button>
+        <button data-mode="yolo" title="YOLO: auto-approves everything (high risk)">YOLO</button>
+        <button data-mode="swarm" title="Swarm: unattended parallel workers — git worktrees when available, shared root otherwise (disclosed at run start)">Swarm</button>
+        <button data-mode="orchestrator" title="Orchestrator: staged pipeline in Agent mode (approvals required), review at the end">Orchestrator</button>
+      </div>
+    </div>
+    <div class="tb-right">
+      <label class="engine-toggle" title="Engine: API = Provider API agent loop in this UI · CLI = real cmdc -p headless run">
+        <span id="engineLabel">API</span>
+        <button id="engineToggle" class="mini-btn">CLI ⇄</button>
+      </label>
+      <select id="modelSelect" title="Model"></select>
+      <div class="status-dot" id="statusDot" title="CLI auth status"></div>
+      <span id="statusText" class="status-text">connecting…</span>
+      <span id="tgBadge" class="tg-badge" title="Telegram remote control — click to open the panel">✈ Telegram</span>
+      <span id="deskBadge" class="desk-badge hidden" title="Running as desktop app (Electron)">🖥 Desktop</span>
+      <button class="tb-btn" id="btnToken" title="Local API token (CC_UI_TOKEN) — needed when the server requires one">🔑</button>
+    </div>
+  </header>
+  <div id="serverDownBanner" class="server-down-banner hidden" role="alert">⚠ Backend server unreachable — this UI needs the Node server. Run <code>node server.js</code> (port 5173), or open <code>http://127.0.0.1:5173</code> directly. Retrying automatically…</div>
+
+  <div id="main">
+    <!-- left: project panel -->
+    <aside id="sidebar">
+      <div class="panel-head">
+        <span>PROJECT</span>
+        <span class="panel-actions">
+          <button id="btnRefreshTree" title="Refresh tree">⟳</button>
+          <button id="btnNewFile" title="New file">＋</button>
+        </span>
+      </div>
+      <div class="tree-search"><input id="treeSearch" placeholder="Search files… (Ctrl+P)" /></div>
+      <div id="fileTree" class="tree"></div>
+      <div class="panel-head" style="margin-top:8px">
+        <span>SESSIONS</span>
+        <span class="panel-actions"><button id="btnNewSession" title="New session">＋</button></span>
+      </div>
+      <div id="sessionList" class="sessions"></div>
+    </aside>
+
+    <!-- center: editor -->
+    <section id="editorArea">
+      <div id="tabs" class="tabs"></div>
+      <div id="editorWrap">
+        <div id="diffBanner" class="diff-banner hidden">
+          <span id="diffBannerText"></span>
+          <button id="diffAccept" class="mini-btn primary">Accept</button>
+          <button id="diffRevert" class="mini-btn danger">Revert</button>
+          <button id="diffClose" class="mini-btn">✕</button>
+        </div>
+        <div id="editorBody">
+          <div id="gutter" class="gutter"></div>
+          <div id="codeScroll">
+            <pre id="highlight" aria-hidden="true"></pre>
+            <textarea id="editor" spellcheck="false" aria-label="Code editor"></textarea>
+          </div>
+        </div>
+        <div id="diffView" class="hidden"></div>
+        <div id="emptyEditor" class="empty-editor">
+          <div class="empty-logo">&gt;_</div>
+          <h2>Command Code</h2>
+          <p>Open a file from the project tree, or describe a task to the agent →</p>
+          <p class="dim">Ctrl+K palette · Ctrl+P files · Ctrl+` terminal · Shift+Tab cycle mode</p>
+        </div>
+      </div>
+      <div id="statusbar">
+        <span id="sbFile">—</span>
+        <span id="sbMode">Agent</span>
+        <span id="sbEngine">API</span>
+        <span id="sbPos">Ln 1, Col 1</span>
+        <span id="sbBranch" class="sb-branch"></span>
+        <span id="sbGit" class="sb-git"></span>
+        <span class="sb-spacer"></span>
+        <span id="sbUsage"></span>
+      </div>
+    </section>
+
+    <!-- right: agent panel -->
+    <aside id="agentPanel">
+      <div class="panel-head">
+        <span>AGENT THREAD</span>
+        <span class="panel-actions">
+          <button id="btnFork" title="Fork this session (history + optional worktree)">⑃ Fork</button>
+          <button id="btnClear" title="Clear thread view">Clear</button>
+        </span>
+      </div>
+      <div id="thread" class="thread"></div>
+      <div id="approvalBar" class="approval-bar hidden">
+        <div id="approvalText"></div>
+        <div class="approval-actions">
+          <button id="approveYes" class="mini-btn primary">Approve</button>
+          <button id="approveNo" class="mini-btn danger">Reject</button>
+        </div>
+      </div>
+      <div class="composer">
+        <div class="ctx-chips" id="ctxChips"></div>
+        <textarea id="prompt" rows="3" placeholder="Describe a task…  (Enter to send · Shift+Enter newline)"></textarea>
+        <div class="composer-row">
+          <span id="composerHint" class="dim small">Plan is read-only · Agent asks before edits</span>
+          <span class="spacer"></span>
+          <button id="btnStop" class="mini-btn danger hidden">■ Stop</button>
+          <button id="btnSend" class="mini-btn primary">Send ⏎</button>
+        </div>
+      </div>
+      <div class="panel-head" style="margin-top:6px">
+        <span>REVIEW · GIT</span>
+        <span class="panel-actions">
+          <button id="btnGitRefresh" title="Refresh git status">⟳</button>
+          <button id="btnGitInit" title="git init">init</button>
+        </span>
+      </div>
+      <div id="gitPanel" class="git-panel"></div>
+      <div class="panel-head" style="margin-top:6px">
+        <span>TELEGRAM REMOTE</span>
+        <span class="panel-actions"><button id="btnTgRefresh" title="Refresh Telegram status">⟳</button></span>
+      </div>
+      <div id="telegramPanel" class="telegram-panel">
+        <div class="git-empty">Loading…</div>
+      </div>
+      <div class="panel-head" style="margin-top:6px">
+        <span>PENDING EDITS</span>
+        <span class="panel-actions"><button id="btnStagesRefresh" title="Refresh pending edits">⟳</button></span>
+      </div>
+      <div id="stagesPanel" class="telegram-panel">
+        <div class="git-empty">No staged edits.</div>
+      </div>
+      <div class="panel-head" style="margin-top:6px">
+        <span>MEMORY</span>
+        <span class="panel-actions"><button id="btnMemoryRefresh" title="Refresh memory">⟳</button></span>
+      </div>
+      <div id="memoryPanel" class="telegram-panel">
+        <div class="git-empty">Loading…</div>
+      </div>
+      <div class="panel-head" style="margin-top:6px">
+        <span>CHECKPOINTS</span>
+        <span class="panel-actions"><button id="btnCpRefresh" title="Refresh checkpoints">⟳</button></span>
+      </div>
+      <div id="checkpointsPanel" class="telegram-panel">
+        <div class="git-empty">No checkpoints yet.</div>
+      </div>
+      <div class="panel-head" style="margin-top:6px">
+        <span>CONTEXT &amp; PROBLEMS</span>
+        <span class="panel-actions">
+          <button id="btnInspectCtx" title="Show exactly what context the next run would send (and what is withheld)">what's sent?</button>
+          <button id="btnRunTests" title="Run the workspace test command">▶ tests</button>
+          <button id="btnDiagRefresh" title="Refresh diagnostics">⟳</button>
+        </span>
+      </div>
+      <div id="diagnosticsPanel" class="telegram-panel">
+        <div class="git-empty">Loading…</div>
+      </div>
+      <div class="panel-head" style="margin-top:6px">
+        <span>YOUR DATA</span>
+      </div>
+      <div id="dataPanel" class="telegram-panel">
+        <div class="tg-hint">Export sessions + memory + suggestions + stage/checkpoint metadata as JSON (never API keys, bot tokens, or staged file contents), or wipe local app data. Irreversible — export first.</div>
+        <div class="tg-actions">
+          <button class="mini-btn" id="btnDataExport">⬇ Export data</button>
+          <button class="mini-btn danger" id="btnWipeSessions">Wipe sessions</button>
+          <button class="mini-btn danger" id="btnWipeMemory">Wipe project memory</button>
+          <button class="mini-btn danger" id="btnWipeAll">Wipe all</button>
+        </div>
+      </div>
+    </aside>
+  </div>
+
+  <!-- bottom: terminal -->
+  <div id="terminalBar">
+    <div class="term-head">
+      <span>TERMINAL</span>
+      <span id="termCwd" class="dim small"></span>
+      <span class="spacer"></span>
+      <button id="termToggle" class="mini-btn">▾</button>
+    </div>
+    <div id="termBody">
+      <div id="termOut" class="term-out"></div>
+      <div class="term-input-row">
+        <span class="term-prompt">❯</span>
+        <input id="termInput" placeholder="Run a shell command in the workspace…" />
+      </div>
+    </div>
+  </div>
+
+  <!-- palette -->
+  <div id="palette" class="palette hidden">
+    <div class="palette-box">
+      <input id="paletteInput" placeholder="Type a command or file…" />
+      <div id="paletteList"></div>
+    </div>
+  </div>
+
+  <div id="toast" class="toast hidden"></div>
+</div>
+<script src="/app.js"></script>
+</body>
+</html>
