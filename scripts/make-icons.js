@@ -69,13 +69,19 @@ function distSeg(px, py, x1, y1, x2, y2) {
 function renderIconFallback(size) {
   const SS = 4, W = size * SS;
   const img = new Float32Array(W * W * 4);
-  const S = (v) => v * SS;
+  // The art below is authored in the SVG's 512-unit user space. Every pixel
+  // must map onto that space, not onto `size` — mapping to `size` made small
+  // icons render the 24..488 artwork entirely outside the canvas (16/24/32/48
+  // came out fully transparent and 64/128 clipped; found by icon-qc).
+  const K = 512 / W;
+  const X0 = (x) => (x + 0.5) * K;
   const bgA = hexRgb('#1E293B'), bgB = hexRgb('#090E1A');
   const accA = hexRgb('#38BDF8'), accB = hexRgb('#10B981');
   const dots = [[104, 76, hexRgb('#FB7185')], [144, 76, hexRgb('#FBBF24')], [184, 76, hexRgb('#34D399')]];
   for (let y = 0; y < W; y++) {
+    const Y = X0(y);
     for (let x = 0; x < W; x++) {
-      const X = x / SS, Y = y / SS;
+      const X = X0(x);
       let r = 0, g = 0, b = 0, a = 0;
       const over = (cr, cg, cb, ca) => { const na = ca + a * (1 - ca); if (na > 0) { r = (cr * ca + r * a * (1 - ca)) / na; g = (cg * ca + g * a * (1 - ca)) / na; b = (cb * ca + b * a * (1 - ca)) / na; } a = na; };
       // clip: rounded rect 24,24,464,464 r104
@@ -213,8 +219,11 @@ function main() {
   renderPng(browser, 1024, png1024);
   const icoSizes = [16, 24, 32, 48, 64, 128, 256];
   const icoPngs = icoSizes.map((s) => {
-    const f = s === 256 ? png512 : path.join(tmpDir, 'icon-' + s + '.png');
-    if (s !== 256) renderPng(browser, s, f);
+    // Every size gets its own raster at exactly that size (the 256 slot used
+    // to reuse icon.png at 512x512 — Windows tolerates it, but the ICO
+    // directory then lies about the entry's dimensions).
+    const f = path.join(tmpDir, 'icon-' + s + '.png');
+    renderPng(browser, s, f);
     return { size: s, file: f };
   });
   const ico = packIco(icoPngs);
