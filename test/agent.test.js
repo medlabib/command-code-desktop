@@ -1,4 +1,4 @@
-﻿'use strict';
+'use strict';
 const test = require('node:test');
 const assert = require('node:assert');
 const agent = require('../server/agent');
@@ -256,7 +256,7 @@ test('broker settle path is complete: guard, timer clear, listener removal, map 
   assert.match(finish, /pendingApprovals\.delete\(id\)/, 'map entry deleted on settle');
   assert.match(finish, /approval-resolved/, 'live-clear emitted on every settle path');
   assert.match(finish, /approval-decided/, 'timeline record on every settle path');
-  assert.match(agent, /timer\.unref\(\)/, 'expiry timer unrefd (never keeps process alive)');
+  assert.ok(!/timer\.unref\(\)/.test(agent), 'expiry timer refd while unsettled (parked run = live work; cleared on settle)');
   assert.strictEqual((agent.match(/approvalTimeoutMs\(\)/g) || []).length, 2, 'waitMs read once per request (deadline/timer agree) + definition');
 });
 

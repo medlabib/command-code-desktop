@@ -86,8 +86,8 @@ test('a throwing event hook is evicted after its first throw; siblings keep rece
 test('every server timer is unrefd or cleared on its settle path (no process-lingering handles)', () => {
   const rd = (rel) => fs.readFileSync(path.join(__dirname, '..', rel), 'utf8');
   const agent = rd('server/agent.js');
-  assert.match(agent, /timer\.unref\(\)/, 'broker expiry timer unrefd');
-  assert.match(agent, /clearTimeout\(timer\)/, 'broker timer cleared on settle');
+  assert.ok(!/timer\.unref\(\)/.test(agent), 'broker timer deliberately refd while unsettled (live work; CI cancelledByParent fix)');
+  assert.match(agent, /clearTimeout\(timer\)/, 'broker timer cleared on every settle path');
   const sessions = rd('server/sessions.js');
   assert.match(sessions, /persistTimer\.unref/, 'sessions coalesce timer unrefd');
   const staging = rd('server/staging.js');

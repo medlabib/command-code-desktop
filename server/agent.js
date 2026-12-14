@@ -107,8 +107,13 @@ function requestApproval(runId, payload, emit, signal, autoApprove, timeline) {
       signal.addEventListener('abort', onAbort, { once: true });
     }
     if (waitMs > 0) {
+      // Deliberately NOT unref'd: an unsettled approval is live work (a run
+      // is parked on this promise), so the loop must stay alive until a
+      // settle path clears the timer (all of them do — round 203). An
+      // unref'd timer lets `node --test` cancel still-pending specs when
+      // the loop drains (CI failure, run 49309176937) — and, in production,
+      // would let the process exit mid-approval without a terminal state.
       timer = setTimeout(() => finish('timeout'), waitMs);
-      if (timer.unref) timer.unref();
     }
   });
 }
