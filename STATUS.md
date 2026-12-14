@@ -2444,3 +2444,25 @@ node test/fixture/make-fixture.js; cd test/fixture-workspace; npm test
   NOT claimed: Cockpit UI, execution dispatch, context snapshots, working
   memory, memory v2, or any spawn-backed CLI/Git/Electron/package path —
   sandbox child-process spawning remains BLOCKED (EPERM).
+**GitHub enablement (2026-12-14):**
+- Repository created: `medlabib/command-code-desktop` (public). `main`
+  published via the GitHub Git Database API (this sandbox blocks git's
+  HTTPS transport with Schannel SEC_E_NO_CREDENTIALS and blocks Node
+  child-process spawning; Node HTTPS egress works). History was recreated
+  commit-for-commit on top of a one-file bootstrap commit, so remote SHAs
+  differ from local SHAs while trees/messages match; blob SHAs differ where
+  local CRLF working-tree bytes were uploaded as-is. A future normal-shell
+  `git push` should reconcile histories deliberately (e.g. reset local main
+  to origin) — do not force-push blindly.
+- GitHub Pages enabled (Actions source) and deploying from `main`:
+  https://medlabib.github.io/command-code-desktop/
+- Windows CI run 49316497993: **SUCCESS** end-to-end — clean `npm ci`,
+  check, full test suite, renderer build, spawn-capable smoke (real Git
+  init/commit, app gitStatus, fixture test execution, worktree
+  round-trip), unpacked electron-builder build, and a 113 MB unpacked-app
+  artifact. Two credential-dependent integration specs skip honestly on
+  credential-free runners.
+- Fixes landed en route: broker approval timer kept ref'd while unsettled
+  (CI `cancelledByParent`), packaging-inputs spec tolerates unbuilt `dist/`
+  on clean checkouts. Tag `v0.0.1-alpha` intentionally NOT pushed yet —
+  review the CI artifact first, per maintainer direction.
