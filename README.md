@@ -16,7 +16,7 @@
   <img alt="TypeScript" src="https://img.shields.io/badge/TypeScript-3178C6?logo=typescript&logoColor=white" />
   <img alt="React" src="https://img.shields.io/badge/React-20232A?logo=react&logoColor=61DAFB" />
   <img alt="Electron" src="https://img.shields.io/badge/Electron-47848F?logo=electron&logoColor=white" />
-  <img alt="347 specs · 346 passing · 1 skipped" src="https://img.shields.io/badge/tests-346%20passing-brightgreen" />
+  <img alt="353 specs · 352 passing · 1 skipped" src="https://img.shields.io/badge/tests-352%20passing-brightgreen" />
   <img alt="Application line coverage 99.4 percent" src="https://img.shields.io/badge/coverage-99.4%25-brightgreen" />
   <img alt="CI" src="https://github.com/command-code/command-code-desktop/actions/workflows/ci.yml/badge.svg" />
   <img alt="Windows release" src="https://github.com/command-code/command-code-desktop/actions/workflows/release.yml/badge.svg" />
@@ -280,6 +280,7 @@ own bridge.
 | `server/task-store.js` | Cockpit Phase B durable v1 task/run store (capped reads, atomic/coalesced writes, orphan recovery) |
 | `server/scheduler.js` | Cockpit Phase B serial-first scheduler core (dependency gates, idempotent attempts, cascade cancel, retry) + serial supervised API dispatch |
 | `server/context-snapshot.js` | Cockpit Phase D immutable, redacted context snapshots (section provenance, memory ids/scores, history range; secrets and absolute paths stripped) + usage ledger aggregation |
+| `server/working-memory.js` | Cockpit Phase E bounded per-run working set: invalidation, minimized handoff packages, lexical retrieval with explainable scores + measured latency, restart hydration |
 | `renderer/` | Product React workbench (`renderer/` → `dist/`) |
 | `public/` | Safety-complete no-build fallback shell |
 | `electron/` | Desktop shell: tray, dialogs, hotkeys, single-instance, teardown |

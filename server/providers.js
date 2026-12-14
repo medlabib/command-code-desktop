@@ -74,7 +74,7 @@ function errorMessageFromBody(text) {
   return raw;
 }
 
-function requestJson(base, urlPath, { method = 'POST', body, headers = {}, timeoutMs = 120000 } = {}) {
+function requestJson(base, urlPath, { method = 'POST', body, headers = {}, timeoutMs = 120000, signal } = {}) {
   return new Promise((resolve, reject) => {
     const data = body ? JSON.stringify(body) : null;
     const req = https.request(base + urlPath, {
@@ -86,6 +86,14 @@ function requestJson(base, urlPath, { method = 'POST', body, headers = {}, timeo
       res.on('end', () => resolve({ status: res.statusCode, headers: res.headers, text: Buffer.concat(chunks).toString('utf8') }));
     });
     req.setTimeout(timeoutMs, () => { try { req.destroy(new Error('request timeout')); } catch (_) {} });
+    // Caller-supplied cancellation: model-metadata lookups are bounded so a
+    // blackholed endpoint cannot stall a run or hold a socket open for two
+    // minutes (measured: startRun -> modelMetaFor -> listAllModels hung
+    // ~600 s in an offline sandbox, keeping the event loop alive).
+    if (signal) {
+      if (signal.aborted) { try { req.destroy(new Error('aborted')); } catch (_) {} }
+      else signal.addEventListener('abort', () => { try { req.destroy(new Error('aborted')); } catch (_) {} }, { once: true });
+    }
     req.on('error', reject);
     if (data) req.write(data);
     req.end();
@@ -264,9 +272,9 @@ const commandcodeAdapter = {
   id: 'commandcode',
   label: 'Command Code Provider API',
   dataDestination: 'api.commandcode.ai (Command Code)',
-  async listModels() {
+  async listModels(opts = {}) {
     const key = ccApiKey();
-    const r = await requestJson(CC_BASE, '/models', { method: 'GET', headers: key ? { Authorization: 'Bearer ' + key } : {} });
+    const r = await requestJson(CC_BASE, '/models', { method: 'GET', headers: key ? { Authorization: 'Bearer ' + key } : {}, timeoutMs: Number(opts.timeoutMs) || 8000, signal: opts.signal });
     if (r.status !== 200) throw new Error('models HTTP ' + r.status + ': ' + r.text.slice(0, 200));
     const j = JSON.parse(r.text);
     return (j.data || j.models || []).map((m) => ({
@@ -519,10 +527,10 @@ function adapterForModel(modelId, modelMeta) {
   if (modelId && String(modelId).startsWith('claude') && anthropicAdapter.available()) return anthropicAdapter;
   return commandcodeAdapter;
 }
-async function listAllModels() {
+async function listAllModels(opts = {}) {
   const out = [];
   for (const a of Object.values(ADAPTERS)) {
-    try { const ms = await a.listModels(); for (const m of ms) out.push(m); } catch (_) {}
+    try { const ms = await a.listModels(opts); for (const m of ms) out.push(m); } catch (_) {}
   }
   return out;
 }

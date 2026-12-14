@@ -1,4 +1,4 @@
-# STATUS — Command Code Desktop (0.0.1-alpha)
+﻿# STATUS — Command Code Desktop (0.0.1-alpha)
 
 Living status record against `IMPLEMENTATION_GUIDE.md` phases. Updated 2026-12-13 (round 165).
 Related roadmap doc: `COCKPIT_PLAN.md` (proposed cockpit surface — task graph, per-agent context/usage observability; not yet implemented).
@@ -1247,7 +1247,7 @@ MCP registry ingestion bounded. Phase table counts remain test-pinned.
 
 | Guide item | State | Evidence |
 |---|---|---|
-| `npm test` with node:test | ✅ 347 tests | helpers 17, staging 11, sessions 8, agent 24, providers 14, tools 29, memory 3, mcp 6, telegram 11, swarm 7, filtering 9, auth 9, terminal 4, lifecycle 5, cli 13, public-fallback 92, electron-contract 15, electron-smoke 1, cockpit 24, integration 45 (+1 symlink skip) |
+| `npm test` with node:test | ✅ 353 tests | helpers 17, staging 11, sessions 8, agent 24, providers 14, tools 29, memory 3, mcp 6, telegram 11, swarm 7, filtering 9, auth 9, terminal 4, lifecycle 5, cli 13, public-fallback 92, electron-contract 15, electron-smoke 1, cockpit 30, integration 45 (+1 symlink skip) |
 | safeResolve + diff coverage | ✅ | `test/helpers.test.js` incl. traversal rejects |
 | Symlink canonical handling | ✅ code + test | `safeResolveReal`; symlink test skips where OS denies link creation |
 | Session persistence/migration | ✅ | v1→v2 migrate test; store rewritten as `{version:2}` verified live |
@@ -2525,3 +2525,42 @@ live provider call, publication, or visual review.
   and budget pause, export + context wipe, stub-agent run capturing a
   redacted snapshot end-to-end). Suite totals: **347 tests, 346 passing,
   1 skipped** (cockpit 24).
+## Cockpit Phase E — bounded fast working memory + handoffs (2026-12-14)
+
+- **`server/working-memory.js` (new).** Per-run working set of `fact` /
+  `decision` / `file` / `next` / `handoff` / `note` entries with explicit
+  sources. Bounded at 64 entries/run, 2000 chars/entry, 32 000 chars/run and
+  50 runs; appends past the bound evict the oldest **non-pinned** entry and
+  record the eviction count. Credential-shaped text is refused on write
+  (`memory.SECRET_RE`) and well-known token shapes are scrubbed. Entries
+  can be invalidated individually or per run with a reason, keep their
+  original timestamp/provenance for inspection, and never appear in a
+  handoff or retrieval result (unless `includeInvalid=1`). Handoff packages
+  are minimized (capped goal, top facts/decisions, file refs, next steps,
+  counts) and hard-bounded to 4 KB. Retrieval is lexical with an
+  explainable reason (`overlap`, `recency`, `kindWeight`) and every call
+  measures latency; `stats()` reports samples/last/max/avg. Persisted to
+  `<root>/.cmd-ui/working-memory.json` with capped reads, atomic/coalesced
+  writes, flush on attach/close/wipe, and restart hydration (entries and
+  invalidations survive reload, marked `hydrated`).
+- **API:** `GET/POST /api/working-memory`, `GET /api/working-memory/stats`,
+  `GET /api/working-memory/retrieve?runId=&q=&budget=`, `GET
+  /api/working-memory/:runId/handoff`, `POST
+  /api/working-memory/:runId/invalidate`, `DELETE
+  /api/working-memory/:runId`; auth-gated like the other cockpit reads and
+  mutations. Working memory is included in `/api/data/export` and has a
+  scoped `working-memory` wipe (also part of `all`). Cockpit dispatch seeds
+  the run's working memory with the task goal.
+- **Provider/agent hardening found while testing (real bugs):** model
+  metadata lookup is now optional and bounded — `startRun` never waits on a
+  slow `GET /models` (4 s budget, `AbortController` passes through
+  `requestJson` to the live request; the run proceeds with cached or no
+  metadata). `startRun(body, { runAgent })` now honours a per-call agent
+  override, and the Phase B queue test injects a stub because the queue
+  route pumps the scheduler (without these, tests made real provider calls
+  and parked a 10-minute approval timer — measured 609 s -> ~10 s).
+- **Tests:** 6 new specs in `test/cockpit.test.js` (bounds + secret
+  refusal/scrub + pinned eviction, explicit invalidation + minimized
+  handoff, lexical scoring + latency measurement + budget, persistence and
+  hydration, API round-trip incl. export + wipe, dispatch goal seeding).
+  Totals: **353 tests, 352 passing, 1 skipped** (cockpit 30).

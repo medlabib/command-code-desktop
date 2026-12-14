@@ -32,6 +32,7 @@ const scheduler = require('./server/scheduler');
 const capabilities = require('./server/capabilities');
 const contextSnapshots = require('./server/context-snapshot');
 const usageLedger = require('./server/usage');
+const workingMemory = require('./server/working-memory');
 const taskContracts = require('./server/tasks');
 const crypto = require('crypto');
 
@@ -140,6 +141,7 @@ function createServer(opts = {}) {
   staging.attachRoot(ROOT);
   taskStore.attachRoot(ROOT);
   contextSnapshots.attachRoot(ROOT);
+  workingMemory.attachRoot(ROOT);
   const scheduledRuns = new Map(); // engine runId -> durable task-run id
   let schedulerPumping = false;
   const emitFor = (runId) => (evt) => {
@@ -250,13 +252,27 @@ function createServer(opts = {}) {
       if (preferResponses) hit.preferEndpoint = 'responses';
       return hit;
     }
+    // Metadata is OPTIONAL: never let a slow/blackholed models endpoint stall
+    // a run. The fetch gets a short budget and is aborted if it overruns; the
+    // run proceeds with whatever cache we already have.
+    const budgetMs = Math.max(250, Number(process.env.CC_MODEL_META_BUDGET_MS) || 4000);
+    const controller = new AbortController();
+    const timer = setTimeout(() => { try { controller.abort(); } catch (_) {} }, budgetMs);
+    if (timer.unref) timer.unref();
     try {
-      const ms = await providers.listAllModels();
-      modelMetaCache = new Map(ms.map((m) => [m.id, m]));
-      modelMetaAt = Date.now();
+      const ms = await Promise.race([
+        providers.listAllModels({ signal: controller.signal, timeoutMs: budgetMs }),
+        new Promise((resolve) => { const t = setTimeout(() => resolve(null), budgetMs + 100); if (t.unref) t.unref(); }),
+      ]);
+      if (Array.isArray(ms) && ms.length) {
+        modelMetaCache = new Map(ms.map((m) => [m.id, m]));
+        modelMetaAt = Date.now();
+      }
       const hit = modelMetaCache.get(modelId);
       if (hit) return preferResponses ? { ...hit, preferEndpoint: 'responses' } : hit;
-    } catch (_) {}
+    } catch (_) {} finally {
+      clearTimeout(timer);
+    }
     const hit = modelMetaCache.get(modelId) || null;
     return hit && preferResponses ? { ...hit, preferEndpoint: 'responses' } : hit;
   }
@@ -441,7 +457,7 @@ function createServer(opts = {}) {
           finish('Orchestrator finished (' + (r.stages || 0) + ' stages).');
         } else {
           const modelMeta = body.modelMeta || (model ? await modelMetaFor(model, !!body.preferResponses) : null);
-          const runAgent = opts.runAgent || agent.runAgent;
+          const runAgent = (internal && internal.runAgent) || opts.runAgent || agent.runAgent;
           const r = await runAgent({ runId, sessionId, root, model: model || DEFAULT_MODEL, modelMeta, mode, prompt, history, snapshot, emit, signal: controller.signal, maxTurns: body.maxTurns || 25, onTimeline, checkpointSink });
           finish(r.text || '');
         }
@@ -505,6 +521,8 @@ function createServer(opts = {}) {
       }
       const session = sessions.newSession(ROOT, { title: 'Cockpit: ' + (task.title || task.goal).slice(0, 100), mode: run.mode, model: run.model });
       taskStore.setRunStatus(run.id, 'starting', { sessionId: session.id });
+      // Phase E: seed the run's working memory with the task goal (secret-filtered on write).
+      try { workingMemory.append(run.id, { kind: 'fact', source: 'scheduler', text: 'Task goal: ' + task.goal, taskId: task.id }); } catch (_) {}
       try {
         const acceptance = (task.acceptanceCriteria || []).filter(Boolean);
         const prompt = acceptance.length
@@ -748,6 +766,7 @@ function createServer(opts = {}) {
   staging.attachRoot(ROOT);
       taskStore.attachRoot(ROOT);
       contextSnapshots.attachRoot(ROOT);
+  workingMemory.attachRoot(ROOT);
       purgeReplay();
       broadcast('workspace-changed', { root: ROOT });
       const wt = wsapi.walkTreeWithStats(ROOT);
@@ -1466,6 +1485,64 @@ function createServer(opts = {}) {
       });
     }
 
+    /* ---------------- Cockpit Phase E: fast working memory -----------------
+     * Bounded per-run working set (facts/decisions/files/next), explicit
+     * invalidation, minimized handoff packages, lexical retrieval with
+     * measured latency. Sensitive read + mutation gated like the rest. */
+    if (p === '/api/working-memory/stats' && req.method === 'GET') {
+      if (!requireAuth(req, res)) return;
+      return sendJson(res, 200, workingMemory.stats());
+    }
+    if (p === '/api/working-memory/retrieve' && req.method === 'GET') {
+      if (!requireAuth(req, res)) return;
+      const runId = q.get('runId') || '';
+      if (!runId) return sendError(res, 400, 'runId is required');
+      return sendJson(res, 200, workingMemory.retrieve(runId, q.get('q') || '', {
+        limit: Number(q.get('limit') || 8),
+        budgetChars: Number(q.get('budget') || 4000),
+        includeInvalid: q.get('includeInvalid') === '1',
+      }));
+    }
+    if (p === '/api/working-memory' && req.method === 'GET') {
+      if (!requireAuth(req, res)) return;
+      const runId = q.get('runId') || null;
+      if (runId) return sendJson(res, 200, { run: workingMemory.get(runId), stats: workingMemory.stats() });
+      return sendJson(res, 200, { runs: workingMemory.list(), stats: workingMemory.stats() });
+    }
+    if (p === '/api/working-memory' && req.method === 'POST') {
+      if (!requireAuth(req, res)) return;
+      const body = await readBody(req);
+      try {
+        const out = workingMemory.append(body.runId, {
+          kind: body.kind, text: body.text, source: body.source, refs: body.refs, pinned: body.pinned, taskId: body.taskId,
+        });
+        return sendJson(res, 200, { ok: true, entry: out.entry, evicted: out.evicted });
+      } catch (e) { return sendError(res, 400, String(e.message || e)); }
+    }
+    const wmMatch = p.match(/^\/api\/working-memory\/([^/]+)(?:\/(handoff|invalidate))?$/);
+    if (wmMatch) {
+      if (!requireAuth(req, res)) return;
+      const runId = decodeURIComponent(wmMatch[1]);
+      const action = wmMatch[2] || null;
+      try {
+        if (!action && req.method === 'GET') {
+          const rec = workingMemory.get(runId);
+          if (!rec) return sendError(res, 404, 'no working memory for run');
+          return sendJson(res, 200, { run: rec });
+        }
+        if (!action && req.method === 'DELETE') {
+          return sendJson(res, 200, { ok: true, ...workingMemory.clearRun(runId) });
+        }
+        if (action === 'handoff' && req.method === 'GET') {
+          return sendJson(res, 200, workingMemory.handoff(runId, { goal: q.get('goal') || null, taskId: q.get('taskId') || null }));
+        }
+        if (action === 'invalidate' && req.method === 'POST') {
+          const body = await readBody(req).catch(() => ({}));
+          return sendJson(res, 200, { ok: true, ...workingMemory.invalidate(runId, { reason: body.reason || 'invalidated', entryId: body.entryId || null }) });
+        }
+        return sendError(res, 405, 'method not allowed');
+      } catch (e) { return sendError(res, 400, String(e.message || e)); }
+    }
     /* ---------------- skills / MCP (configured-surface) ---------------- */
     if (p === '/api/skills') {
       // Surface what the CLI knows about; mutations go through /api/cli (explicit).
@@ -1500,6 +1577,7 @@ function createServer(opts = {}) {
         sessions: sessions.list(ROOT).map((s) => sessions.get(s.id)).filter(Boolean),
         tasks: taskStore.exportForRoot(ROOT),
         contextSnapshots: contextSnapshots.exportForRoot(ROOT),
+        workingMemory: workingMemory.exportForRoot(),
         memory: { project: memory.loadScope('project', ROOT).items, user: memory.loadScope('user', ROOT).items },
         suggestions: suggestionsFor(ROOT).filter((s) => s.status === 'pending'),
         stages: staging.listStages().map((s) => ({ id: s.id, runId: s.runId, path: s.path, tool: s.tool, status: s.status, createdAt: s.createdAt, add: s.add, del: s.del })),
@@ -1561,13 +1639,18 @@ function createServer(opts = {}) {
         const c = contextSnapshots.clearForRoot(ROOT);
         wiped.push('context-snapshots (' + c.snapshots + ')');
       };
+      const wipeWorkingMemory = () => {
+        const c = workingMemory.clearForRoot(ROOT);
+        wiped.push('working-memory (' + c.runs + ')');
+      };
       if (scope === 'sessions' || scope === 'all') step('sessions', wipeSessions);
       if (scope === 'tasks' || scope === 'all') step('tasks', wipeTasks);
       if (scope === 'context' || scope === 'all') step('context', wipeContextSnapshots);
+      if (scope === 'working-memory' || scope === 'all') step('working-memory', wipeWorkingMemory);
       if (scope === 'memory-project' || scope === 'all') step('memory-project', () => wipeMemory('project'));
       if (scope === 'memory-user' || scope === 'all') step('memory-user', () => wipeMemory('user'));
       if (scope === 'all') { step('suggestions', wipeSuggestions); step('telegram', wipeTelegram); step('stages+checkpoints', wipeStagesCheckpoints); }
-      if (!['sessions', 'tasks', 'context', 'memory-project', 'memory-user', 'all'].includes(scope)) return sendError(res, 400, 'unknown scope: ' + scope);
+      if (!['sessions', 'tasks', 'context', 'working-memory', 'memory-project', 'memory-user', 'all'].includes(scope)) return sendError(res, 400, 'unknown scope: ' + scope);
       broadcast('workspace-changed', { root: ROOT });
       return sendJson(res, 200, { ok: true, wiped, errors: wipeErrors });
     }
@@ -1607,6 +1690,7 @@ function createServer(opts = {}) {
   staging.attachRoot(ROOT);
       taskStore.attachRoot(ROOT);
       contextSnapshots.attachRoot(ROOT);
+  workingMemory.attachRoot(ROOT);
       purgeReplay();
       broadcast('workspace-changed', { root: ROOT });
       return ROOT;
@@ -1617,7 +1701,7 @@ function createServer(opts = {}) {
     },
     telegramState: () => telegramState(),
     telegramCtl: (body) => telegramCtl(body),
-    sessions, staging, terminal, memory, taskStore, scheduler, capabilities, contextSnapshots,
+    sessions, staging, terminal, memory, taskStore, scheduler, capabilities, contextSnapshots, workingMemory,
   };
   return {
     server, api, getRoot: api.getRoot, setRoot: api.setRoot,
@@ -1638,6 +1722,7 @@ function createServer(opts = {}) {
       try { staging.flushStagingPersists(); } catch (_) {}
       try { taskStore.flushPersist(); } catch (_) {}
       try { contextSnapshots.flushPersist(); } catch (_) {}
+      try { workingMemory.flushPersist(); } catch (_) {}
       try { terminal.killAllSessions(); } catch (_) {}
       purgeReplay();
       server.close(() => r());
