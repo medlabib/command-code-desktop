@@ -1328,6 +1328,8 @@ node test/fixture/make-fixture.js; cd test/fixture-workspace; npm test
 # Telegram (optional): set TELEGRAM_BOT_TOKEN, restart app, /pair from Settings panel
 ```
 
+For the interactive Windows GUI checklist, pre-publication artifact review, live Telegram/BYOK smoke tests, and icon visual QC procedure, see [EXTERNAL_VERIFICATION_RUNBOOK.md](EXTERNAL_VERIFICATION_RUNBOOK.md).
+
 ## Known limitations (explicitly recorded)
 
 - Child-process paths (git, CLI, shell tools, terminal sessions, Electron binary) cannot
