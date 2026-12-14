@@ -1,4 +1,4 @@
-﻿'use strict';
+'use strict';
 /* Integration: spin the real server on an ephemeral port against a temp
  * workspace and exercise the first vertical slice's backend contract:
  *   workspace → session → staged edit (no disk touch) → reject → re-propose
@@ -12,6 +12,14 @@ const os = require('os');
 const path = require('path');
 
 function tmpRoot() { return fs.mkdtempSync(path.join(os.tmpdir(), 'ccui-int-')); }
+
+/* Specs that need a REAL provider call in flight (latency keeps the run
+ * listed; the swarm planner must answer) cannot run on credential-free CI
+ * runners — without a key they fail by timeout, not by product defect.
+ * Skip them honestly there; they run wherever COMMAND_CODE_API_KEY or
+ * ~/.commandcode/auth.json is present (CI run 49311337693 evidence). */
+const HAS_CC_KEY = (() => { try { return !!require('../server/providers').ccApiKey(); } catch (_) { return false; } })();
+const SKIP_NO_KEY = HAS_CC_KEY ? false : 'needs a Command Code API key (credential-free CI)';
 
 async function withServer(fn) {
   const root = tmpRoot();
@@ -267,7 +275,7 @@ test('run-start permissionNote: accept mode discloses auto-apply; agent mode sta
   } finally { await new Promise((r) => created.server.close(r)); }
 });
 
-test('swarm timeline: plan/task-done/review entries persist to the session', async () => {
+test('swarm timeline: plan/task-done/review entries persist to the session', { skip: SKIP_NO_KEY }, async () => {
   const root = tmpRoot();
   fs.writeFileSync(path.join(root, 'a.txt'), 'x\n');
   const { createServer } = require('../server.js');
@@ -691,7 +699,7 @@ test('models route: TTL cache + per-source failure visibility', async () => {
   });
 });
 
-test('runs/list carries liveness (startedAt/idleMs/mode/engine); stale sweep aborts silent runs', async () => {
+test('runs/list carries liveness (startedAt/idleMs/mode/engine); stale sweep aborts silent runs', { skip: SKIP_NO_KEY }, async () => {
   const prev = process.env.CC_RUN_STALE_MS;
   process.env.CC_RUN_STALE_MS = '400'; // sweep bound — the 60s tick is too slow for a test, so assert via env plumbing below
   const root = tmpRoot();
