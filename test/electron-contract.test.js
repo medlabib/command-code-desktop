@@ -102,6 +102,14 @@ test('packaging inputs all exist on disk (builder globs + icon paths resolve)', 
   for (const f of pkg.build.files) {
     if (f.startsWith('!')) continue;
     const base = f.replace(/\/\*\*.*$/, '').replace(/\*.*$/, '');
+    // dist/ is a build OUTPUT (gitignored): on a clean checkout it does not
+    // exist until `npm run build` — which every packaging path runs first
+    // (dist* scripts + CI). Assert the pattern is the known output dir
+    // instead of requiring it pre-built (CI failure 49310379154).
+    if (base === 'dist/' || base === 'dist') {
+      assert.ok(f.startsWith('dist/'), 'generated output entry is the dist glob: ' + f);
+      continue;
+    }
     assert.ok(fs.existsSync(path.join(root, base)), 'builder files entry resolves: ' + f);
   }
   for (const icon of [pkg.build.win.icon, pkg.build.mac.icon, pkg.build.linux.icon]) {
