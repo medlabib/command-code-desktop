@@ -1,4 +1,4 @@
-﻿# STATUS — Command Code Desktop (0.0.1-alpha)
+# STATUS — Command Code Desktop (0.0.1-alpha)
 
 Living status record against `IMPLEMENTATION_GUIDE.md` phases. Updated 2026-12-13 (round 165).
 Related roadmap doc: `COCKPIT_PLAN.md` (proposed cockpit surface — task graph, per-agent context/usage observability; not yet implemented).
@@ -2468,3 +2468,21 @@ For the interactive Windows GUI checklist, pre-publication artifact review, live
   (CI `cancelledByParent`), packaging-inputs spec tolerates unbuilt `dist/`
   on clean checkouts. Tag `v0.0.1-alpha` intentionally NOT pushed yet —
   review the CI artifact first, per maintainer direction.
+
+## External verification evidence (runbook §5)
+
+Procedure reference: [EXTERNAL_VERIFICATION_RUNBOOK.md](EXTERNAL_VERIFICATION_RUNBOOK.md).
+A row is **PASS** only after the real interaction was performed; a green
+package build or artifact upload is not evidence of a tray interaction,
+live provider call, publication, or visual review.
+
+| Check | Status | Evidence |
+|---|---|---|
+| Electron GUI surfaces (startup, tray, close-to-tray, picker cancel/select, notification, quit, single-instance) | **NOT RUN** | Requires an interactive, logged-in Windows desktop with process creation permitted. This authoring environment blocks child-process spawning (`spawn EPERM`), so no GUI interaction was performed or claimed. Follow runbook §1. |
+| Unpacked packaged-app launch | **NOT RUN** | Artifact exists and is downloadable: `command-code-desktop-unpacked-<sha>` (113 MB) from CI run 49316497993, built from commit `19952d5` (local) / published `main`. Launch itself was not exercised here. |
+| NSIS + portable build (publication-free) | **PASS (GitHub Windows runner)** | New manually triggered workflow `.github/workflows/build-release.yml` builds with `--publish never` and uploads installers. Run [49381556893](https://github.com/medlabib/command-code-desktop/actions/runs/49381556893) **success**; provenance `commit=59ccb7d version=0.0.1-alpha runner=Windows win25-vs2026`. Both targets produced: `Command Code Desktop 0.0.1-alpha.exe` (portable, 78.2 MB, SHA-256 `75213E7D8DC7052F019E20490F54CD83B8399D8F634A2294E3E615E2BB47D0CC`) and `Command Code Desktop Setup 0.0.1-alpha.exe` (NSIS, 78.5 MB, SHA-256 `0793FA9A1EAD185F995C3D3A89155DB50A8BB4B365360D14AA2215D345710B87`). Downloaded artifact re-hashed locally: both values match the CI-recorded hashes exactly. Both files are valid PE (`MZ`) and **unsigned** (`Get-AuthenticodeSignature` → NotSigned; no code-signing certificate configured) — expect the Windows unknown-publisher/SmartScreen prompt. Install/launch/uninstall still NOT RUN (needs a disposable Windows account/VM). |
+| Release publication | **NOT RUN** | Tag `v0.0.1-alpha` remains local and unpushed; `release.yml` is tag-triggered with `--publish always` and is a publication action, so it was not used as a dry run. No GitHub Release or release assets exist. Publication awaits maintainer go/no-go for an exact commit + version. |
+| Telegram live bot | **NOT RUN** | Needs a dedicated test bot; no test credentials were supplied and none were requested in chat. Credential-free CI must not carry them. |
+| Anthropic BYOK | **NOT RUN** | No test provider key present. |
+| Google BYOK | **NOT RUN** | No test provider key present. |
+| Icon visual QC | **NOT RUN** | Structure only was validated (PNG signature/dimensions; ICO with 7 entries 16–256 px). A human or image-capable reviewer must still approve source-vs-raster match, small-size legibility, and packaged window/tray appearance (runbook §4). |
