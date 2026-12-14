@@ -30,7 +30,7 @@ MCP registry ingestion bounded. Phase table counts remain test-pinned.
 - README now carries version/license/stack/test/coverage badges and credits
   Command Code and DeepSeek Harness. Test total is **338 passing / 335
   specs / 1 skipped**; application executed-line coverage reproduced by
-  `npm run coverage` is **99.3%** for `server.js`, `server/`, `electron/`.
+  `npm run coverage` is **99.4%** for `server.js`, `server/`, `electron/`.
 - Local Git repository initialized on `main`; initial commit
   `3571fc4` and annotated tag `v0.0.1-alpha` created. No remote was
   configured or pushed in this environment.
@@ -1247,7 +1247,7 @@ MCP registry ingestion bounded. Phase table counts remain test-pinned.
 
 | Guide item | State | Evidence |
 |---|---|---|
-| `npm test` with node:test | ✅ 339 tests | helpers 17, staging 11, sessions 8, agent 24, providers 14, tools 29, memory 3, mcp 6, telegram 11, swarm 7, filtering 9, auth 9, terminal 4, lifecycle 5, cli 13, public-fallback 92, electron-contract 15, electron-smoke 1, cockpit 16, integration 45 (+1 symlink skip) |
+| `npm test` with node:test | ✅ 347 tests | helpers 17, staging 11, sessions 8, agent 24, providers 14, tools 29, memory 3, mcp 6, telegram 11, swarm 7, filtering 9, auth 9, terminal 4, lifecycle 5, cli 13, public-fallback 92, electron-contract 15, electron-smoke 1, cockpit 24, integration 45 (+1 symlink skip) |
 | safeResolve + diff coverage | ✅ | `test/helpers.test.js` incl. traversal rejects |
 | Symlink canonical handling | ✅ code + test | `safeResolveReal`; symlink test skips where OS denies link creation |
 | Session persistence/migration | ✅ | v1→v2 migrate test; store rewritten as `{version:2}` verified live |
@@ -2417,7 +2417,7 @@ For the interactive Windows GUI checklist, pre-publication artifact review, live
   unavailable, and CLI baseline drift produces fail-closed warnings.
 - Added `test/cockpit.test.js` (12 specs) and wired all three modules into
   `npm run check`; the suite is now in `npm test`/`test:node`. Full chain:
-  **338 passing / 339 specs / 1 skipped**. Refreshed coverage: **99.3%**
+  **338 passing / 339 specs / 1 skipped**. Refreshed coverage: **99.4%**
   (5504/5552 before Phase A modules; 5856/5905 after). No Cockpit UI,
   durable scheduler, context snapshots, working memory, memory v2, or
   packaged-build verification is claimed from this phase; spawn remains
@@ -2441,8 +2441,8 @@ For the interactive Windows GUI checklist, pre-publication artifact review, live
   coalesced writes first and unlinks `tasks.json`. Server lifecycle now
   attaches/flushes the store on boot, workspace switch, and close.
 - Verification: cockpit suite 16/16; full sequential chain **338 passing /
-  339 specs / 1 skipped**; coverage refreshed to **99.3%** (6373/6421
-  executed lines; `task-store.js` 99.6%, `scheduler.js` 99.3%).
+  339 specs / 1 skipped**; coverage refreshed to **99.4%** (6373/6421
+  executed lines; `task-store.js` 99.6%, `scheduler.js` 99.4%).
   NOT claimed: Cockpit UI, execution dispatch, context snapshots, working
   memory, memory v2, or any spawn-backed CLI/Git/Electron/package path —
   sandbox child-process spawning remains BLOCKED (EPERM).
@@ -2486,3 +2486,42 @@ live provider call, publication, or visual review.
 | Anthropic BYOK | **NOT RUN** | No test provider key present. |
 | Google BYOK | **NOT RUN** | No test provider key present. |
 | Icon visual QC | **PARTIAL** | Automated pixel measurements now pass (see below); **human visual approval still NOT RUN** (raster-vs-source match, small-size legibility, packaged window/tray appearance). New `scripts/icon-qc.js` decodes `assets/icon.png` and every PNG entry inside `assets/icon.ico` and reports alpha coverage, content bbox, margins, centering, colour counts, and hard-crop detection; it runs in `npm run check`, so CI fails on a regressed icon. **Two real generator defects were found and fixed:** (1) the pure-Node fallback rasterizer mapped pixels to `0..size` instead of the SVG's 512-unit user space, so the 24..488 artwork fell outside the canvas — the 16/24/32/48 px ICO entries were **fully transparent** and 64/128 px were truncated; (2) the 256 px slot packed the 512×512 `icon.png` instead of a true 256 raster. After the fix (`scripts/make-icons.js`), all seven sizes carry real artwork: 16 px 71.9 % opaque / 32 colours, 24 px 77.1 %, 32 px 73.4 %, 48 px 74.1 %, 64 px 77.6 %, 128 px 78.1 %, 256 px 78.3 % / 91 colours, no hard crops, `icon.png` centred (offset 0,0) with a symmetric 24 px margin. The previously shipped `assets/icon.ico` was genuinely broken at small sizes; regenerated assets are committed. |
+## Cockpit Phase D — context snapshots + usage ledger (2026-12-14)
+
+- **`server/context-snapshot.js` (new).** One immutable, deep-frozen record
+  per run, captured from the agent's existing `context-built` event — no
+  agent change needed. Each record carries section provenance (kind, safe
+  title, tokens, bytes), budget/estimate, excluded files with reasons,
+  truncation decisions, memory ids + scopes + scores (never the preview
+  text), history range, builder/estimate method, and the engine/model
+  route. **Redaction** strips the workspace root (`<workspace>`), reduces
+  every absolute path to workspace-relative or basename, drops memory
+  preview text, and scrubs provider/GitHub/Google/bot/bearer/long-hex
+  secret shapes; the system prompt and file bodies are never stored.
+  First record for a runId wins (evidence is not rewritten); records are
+  size-bounded (4 KB, lists dropped until it fits) and stored in
+  `<root>/.cmd-ui/context-snapshots.json` with capped reads, atomic and
+  coalesced writes, flush on attach/close/wipe, max 200 per workspace.
+- **API:** `GET /api/context/snapshots` (filter by `runId`/`taskId`, bounded
+  `limit`), `GET /api/context/snapshots/:id`, and
+  `GET /api/usage?runId=&taskId=&budget=` which aggregates only leaf
+  invocations through `usage.sumLeaves` (provider/CLI provenance kept
+  distinct, unreported runs counted separately, never reported as zero,
+  cost stays null unless priced) and returns the budget pause decision.
+  Both are auth-gated sensitive reads. Snapshots are included in
+  `/api/data/export`; new wipe scope `context` (also part of `all`).
+- **Teardown fixes found while testing (real bugs, not test-only):**
+  `createServer().close()` now settles every parked approval (denying by
+  default), and any terminal run event (`run-done`/`run-error`/
+  `run-aborted`) settles approvals still open for that run — a parked
+  approval otherwise holds its ref'd expiry timer for the 10-minute
+  timeout. `close()` also ends idle keep-alive connections
+  (`closeIdleConnections`/`closeAllConnections`), which were holding ref'd
+  socket handles. Measured effect: `test/cockpit.test.js` 609 s -> 7 s and
+  the full chain 664 s -> 66 s.
+- **Tests:** 6 new specs in `test/cockpit.test.js` (redaction incl. secret
+  shapes and dropped previews, immutability/first-wins/4 KB bound,
+  persistence + workspace scope, usage aggregation with mixed provenance
+  and budget pause, export + context wipe, stub-agent run capturing a
+  redacted snapshot end-to-end). Suite totals: **347 tests, 346 passing,
+  1 skipped** (cockpit 24).

@@ -16,8 +16,8 @@
   <img alt="TypeScript" src="https://img.shields.io/badge/TypeScript-3178C6?logo=typescript&logoColor=white" />
   <img alt="React" src="https://img.shields.io/badge/React-20232A?logo=react&logoColor=61DAFB" />
   <img alt="Electron" src="https://img.shields.io/badge/Electron-47848F?logo=electron&logoColor=white" />
-  <img alt="339 specs · 338 passing · 1 skipped" src="https://img.shields.io/badge/tests-338%20passing-brightgreen" />
-  <img alt="Application line coverage 99.3 percent" src="https://img.shields.io/badge/coverage-99.3%25-brightgreen" />
+  <img alt="347 specs · 346 passing · 1 skipped" src="https://img.shields.io/badge/tests-346%20passing-brightgreen" />
+  <img alt="Application line coverage 99.4 percent" src="https://img.shields.io/badge/coverage-99.4%25-brightgreen" />
   <img alt="CI" src="https://github.com/command-code/command-code-desktop/actions/workflows/ci.yml/badge.svg" />
   <img alt="Windows release" src="https://github.com/command-code/command-code-desktop/actions/workflows/release.yml/badge.svg" />
 </p>
@@ -244,11 +244,11 @@ local app state.
 | Providers | Command Code Provider API, Anthropic Messages, OpenAI-compatible Chat/Responses, Google Gemini, Command Code CLI NDJSON |
 | Integrations | Git worktrees, MCP registry, Telegram Bot API long polling |
 | Tests | 20 suites · 339 specs · 338 passing · 1 skip |
-| Coverage | 99.3% executed lines across `server.js`, `server/`, and `electron/` (Node V8 coverage; run `npm run coverage`) |
+| Coverage | 99.4% executed lines across `server.js`, `server/`, and `electron/` (Node V8 coverage; run `npm run coverage`) |
 
 ### Coverage note
 
-The 99.3% figure is an executed-line measurement from the normal in-process
+The 99.4% figure is an executed-line measurement from the normal in-process
 test chain (`npm test` with `NODE_V8_COVERAGE`), reproduced by
 `node scripts/coverage.js`. Renderer and legacy-browser code are excluded
 because they are not executed by the Node suites. `electron/preload.js`
@@ -278,7 +278,8 @@ own bridge.
 | `server/tasks.js` | Cockpit Phase A task/run contracts, DAG validation, ready/blocked sets, event correlation |
 | `server/capabilities.js` | Cockpit Phase A honest capability registry (engine/tier/destination) + CLI drift guard |
 | `server/task-store.js` | Cockpit Phase B durable v1 task/run store (capped reads, atomic/coalesced writes, orphan recovery) |
-| `server/scheduler.js` | Cockpit Phase B serial-first scheduler core (dependency gates, idempotent attempts, cascade cancel, retry) — no execution dispatch yet |
+| `server/scheduler.js` | Cockpit Phase B serial-first scheduler core (dependency gates, idempotent attempts, cascade cancel, retry) + serial supervised API dispatch |
+| `server/context-snapshot.js` | Cockpit Phase D immutable, redacted context snapshots (section provenance, memory ids/scores, history range; secrets and absolute paths stripped) + usage ledger aggregation |
 | `renderer/` | Product React workbench (`renderer/` → `dist/`) |
 | `public/` | Safety-complete no-build fallback shell |
 | `electron/` | Desktop shell: tray, dialogs, hotkeys, single-instance, teardown |

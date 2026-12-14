@@ -30,6 +30,8 @@ const providers = require('./server/providers');
 const taskStore = require('./server/task-store');
 const scheduler = require('./server/scheduler');
 const capabilities = require('./server/capabilities');
+const contextSnapshots = require('./server/context-snapshot');
+const usageLedger = require('./server/usage');
 const taskContracts = require('./server/tasks');
 const crypto = require('crypto');
 
@@ -137,11 +139,23 @@ function createServer(opts = {}) {
   sessions.load(ROOT);
   staging.attachRoot(ROOT);
   taskStore.attachRoot(ROOT);
+  contextSnapshots.attachRoot(ROOT);
   const scheduledRuns = new Map(); // engine runId -> durable task-run id
   let schedulerPumping = false;
   const emitFor = (runId) => (evt) => {
     const rec = runs.get(runId);
     if (rec) rec.lastEventAt = Date.now();
+    // A run that reached a terminal state cannot still have a live approval:
+    // leaving one parked would hold its ref'd expiry timer for up to 10
+    // minutes (the process would not exit, and the promise would settle
+    // against a dead run). Settle it now, denying by default.
+    if (evt && (evt.type === 'run-done' || evt.type === 'run-error' || evt.type === 'run-aborted')) {
+      try {
+        for (const pending of agent.listPendingApprovals()) {
+          if (pending && pending.runId === runId) agent.resolveApproval(pending.id, false);
+        }
+      } catch (_) {}
+    }
     handleScheduledRunEvent(runId, evt);
     broadcast('agent-event', { runId, ...evt });
   };
@@ -162,6 +176,27 @@ function createServer(opts = {}) {
         persistSuggestions(ROOT);
       }
     } catch (_) {}
+  }));
+
+  // Phase D: persist an immutable, redacted context snapshot per run the
+  // moment the agent reports what it assembled. Correlation comes from the
+  // durable task-run map (cockpit dispatches) or the live run record.
+  unsubscribes.push(onEvent((msg) => {
+    try {
+      if (msg.type !== 'context-built' || !msg.runId || !msg.inspect) return;
+      const taskRunId = scheduledRuns.get(msg.runId) || null;
+      const taskRun = taskRunId ? taskStore.getRun(taskRunId) : null;
+      const rec = runs.get(msg.runId);
+      contextSnapshots.record({
+        runId: msg.runId,
+        taskId: taskRun ? taskRun.taskId : null,
+        sessionId: (taskRun && taskRun.sessionId) || (rec && rec.sessionId) || null,
+        engine: (rec && rec.engine) || 'api',
+        model: (rec && rec.model) || null,
+        root: ROOT,
+        inspect: msg.inspect,
+      });
+    } catch (_) { /* snapshots are evidence, never a reason to fail a run */ }
   }));
 
   /* Optional local API token: when CC_UI_TOKEN is set, mutating requests
@@ -712,6 +747,7 @@ function createServer(opts = {}) {
       sessions.load(ROOT);
   staging.attachRoot(ROOT);
       taskStore.attachRoot(ROOT);
+      contextSnapshots.attachRoot(ROOT);
       purgeReplay();
       broadcast('workspace-changed', { root: ROOT });
       const wt = wsapi.walkTreeWithStats(ROOT);
@@ -1380,6 +1416,56 @@ function createServer(opts = {}) {
       } catch (e) { return sendError(res, 400, String(e.message || e)); }
     }
 
+    /* ---------------- Cockpit Phase D: context snapshots + usage ledger -----
+     * Snapshots are immutable evidence of what each agent received; usage
+     * aggregates LEAF invocations only and keeps provider/CLI/estimated
+     * provenance distinct. Both are sensitive reads (they describe prompts
+     * and workspace activity) so they honour the token gate. */
+    if (p === '/api/context/snapshots' && req.method === 'GET') {
+      if (!requireAuth(req, res)) return;
+      return sendJson(res, 200, {
+        snapshots: contextSnapshots.list({
+          runId: q.get('runId') || null,
+          taskId: q.get('taskId') || null,
+          limit: Number(q.get('limit') || 50),
+        }),
+      });
+    }
+    const snapshotMatch = p.match(/^\/api\/context\/snapshots\/([^/]+)$/);
+    if (snapshotMatch && req.method === 'GET') {
+      if (!requireAuth(req, res)) return;
+      const snap = contextSnapshots.get(decodeURIComponent(snapshotMatch[1]));
+      if (!snap) return sendError(res, 404, 'context snapshot not found');
+      return sendJson(res, 200, { snapshot: snap });
+    }
+    if (p === '/api/usage' && req.method === 'GET') {
+      if (!requireAuth(req, res)) return;
+      const runId = q.get('runId') || null;
+      const taskId = q.get('taskId') || null;
+      let selected = taskStore.listRuns();
+      if (runId) selected = selected.filter((r) => r.id === runId);
+      if (taskId) selected = selected.filter((r) => r.taskId === taskId);
+      const leaves = [];
+      const unreported = [];
+      for (const r of selected) {
+        const raw = r.usage;
+        if (!usageLedger.normalizeUsage(raw)) { unreported.push(r.id); continue; }
+        // A durable run record's usage IS one leaf invocation; provenance is
+        // the engine that reported it, and pricing is never invented.
+        const entry = usageLedger.makeEntry(raw, { provenance: r.engine === 'cli' ? 'cli' : 'provider' });
+        if (entry) leaves.push(entry);
+      }
+      const total = usageLedger.sumLeaves(leaves);
+      const budget = usageLedger.checkBudget(total, Number(q.get('budget') || 0));
+      return sendJson(res, 200, {
+        runs: selected.length,
+        withUsage: leaves.length,
+        unreportedRuns: unreported.length,
+        total,
+        budget,
+      });
+    }
+
     /* ---------------- skills / MCP (configured-surface) ---------------- */
     if (p === '/api/skills') {
       // Surface what the CLI knows about; mutations go through /api/cli (explicit).
@@ -1413,6 +1499,7 @@ function createServer(opts = {}) {
         app: 'command-code-desktop', version: 2, exportedAt: new Date().toISOString(), root: ROOT,
         sessions: sessions.list(ROOT).map((s) => sessions.get(s.id)).filter(Boolean),
         tasks: taskStore.exportForRoot(ROOT),
+        contextSnapshots: contextSnapshots.exportForRoot(ROOT),
         memory: { project: memory.loadScope('project', ROOT).items, user: memory.loadScope('user', ROOT).items },
         suggestions: suggestionsFor(ROOT).filter((s) => s.status === 'pending'),
         stages: staging.listStages().map((s) => ({ id: s.id, runId: s.runId, path: s.path, tool: s.tool, status: s.status, createdAt: s.createdAt, add: s.add, del: s.del })),
@@ -1470,12 +1557,17 @@ function createServer(opts = {}) {
         wiped.push('tasks (' + c.tasks + ')');
         wiped.push('task-runs (' + c.runs + ')');
       };
+      const wipeContextSnapshots = () => {
+        const c = contextSnapshots.clearForRoot(ROOT);
+        wiped.push('context-snapshots (' + c.snapshots + ')');
+      };
       if (scope === 'sessions' || scope === 'all') step('sessions', wipeSessions);
       if (scope === 'tasks' || scope === 'all') step('tasks', wipeTasks);
+      if (scope === 'context' || scope === 'all') step('context', wipeContextSnapshots);
       if (scope === 'memory-project' || scope === 'all') step('memory-project', () => wipeMemory('project'));
       if (scope === 'memory-user' || scope === 'all') step('memory-user', () => wipeMemory('user'));
       if (scope === 'all') { step('suggestions', wipeSuggestions); step('telegram', wipeTelegram); step('stages+checkpoints', wipeStagesCheckpoints); }
-      if (!['sessions', 'tasks', 'memory-project', 'memory-user', 'all'].includes(scope)) return sendError(res, 400, 'unknown scope: ' + scope);
+      if (!['sessions', 'tasks', 'context', 'memory-project', 'memory-user', 'all'].includes(scope)) return sendError(res, 400, 'unknown scope: ' + scope);
       broadcast('workspace-changed', { root: ROOT });
       return sendJson(res, 200, { ok: true, wiped, errors: wipeErrors });
     }
@@ -1514,6 +1606,7 @@ function createServer(opts = {}) {
       sessions.load(ROOT);
   staging.attachRoot(ROOT);
       taskStore.attachRoot(ROOT);
+      contextSnapshots.attachRoot(ROOT);
       purgeReplay();
       broadcast('workspace-changed', { root: ROOT });
       return ROOT;
@@ -1524,19 +1617,37 @@ function createServer(opts = {}) {
     },
     telegramState: () => telegramState(),
     telegramCtl: (body) => telegramCtl(body),
-    sessions, staging, terminal, memory, taskStore, scheduler, capabilities,
+    sessions, staging, terminal, memory, taskStore, scheduler, capabilities, contextSnapshots,
   };
   return {
     server, api, getRoot: api.getRoot, setRoot: api.setRoot,
     close: () => new Promise((r) => {
       for (const off of unsubscribes.splice(0)) { try { off(); } catch (_) {} }
       try { clearInterval(staleTimer); } catch (_) {}
+      // Settle every parked approval before teardown. An approval is a live
+      // promise holding a ref'd expiry timer; abandoning it would keep the
+      // process alive until the 10-minute timeout, and would leave a run
+      // parked with no way to reach a terminal state. Denying is the safe
+      // settle: nothing is applied, and the run ends as aborted/rejected.
+      try {
+        for (const pending of agent.listPendingApprovals()) {
+          try { agent.resolveApproval(pending.id, false); } catch (_) {}
+        }
+      } catch (_) {}
       try { sessions.flushPersist(); } catch (_) {}
       try { staging.flushStagingPersists(); } catch (_) {}
       try { taskStore.flushPersist(); } catch (_) {}
+      try { contextSnapshots.flushPersist(); } catch (_) {}
       try { terminal.killAllSessions(); } catch (_) {}
       purgeReplay();
       server.close(() => r());
+      // Idle keep-alive connections are NOT ended by server.close() — they sit
+      // until the client times them out, which holds a ref'd socket handle and
+      // delays process exit (measured: ~10 min linger in node:test, 664 s CI
+      // chain). End them explicitly; also the right behaviour for Electron
+      // quit and Ctrl-C.
+      try { if (typeof server.closeIdleConnections === 'function') server.closeIdleConnections(); } catch (_) {}
+      try { if (typeof server.closeAllConnections === 'function') server.closeAllConnections(); } catch (_) {}
       // safety: don't hang close() on lingering keep-alive sockets
       setTimeout(() => r(), 500).unref?.();
     }),

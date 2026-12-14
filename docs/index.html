@@ -73,7 +73,7 @@
           <span class="badge">License <strong>MIT</strong></span>
           <span class="badge">Node <strong>18+</strong></span>
           <span class="badge">Tests <strong>338 passing / 339 specs</strong></span>
-          <span class="badge">Coverage <strong>99.3%</strong> application lines</span>
+          <span class="badge">Coverage <strong>99.4%</strong> application lines</span>
           <span class="badge">Renderer <strong>React + TypeScript + Vite</strong></span>
           <span class="badge">Desktop <strong>Electron</strong></span>
         </div>
@@ -280,6 +280,7 @@ npm run dist:dir  # unpacked build for smoke-testing</code></pre>
           <article class="module"><h3><code>server/capabilities.js</code></h3><p>Cockpit Phase A registry: honest engine, permission-tier, destination, and evidence notes for API/CLI workflows. TTY-only actions stay unavailable until verified; CLI baseline drift fails closed into warnings.</p></article>
           <article class="module"><h3><code>server/task-store.js</code></h3><p>Cockpit Phase B: durable versioned tasks/runs in <code>.cmd-ui/tasks.json</code> with capped reads, atomic/coalesced writes, flush boundaries, bounded retention, orphan recovery, idempotent run creation, export, and scoped wipe.</p></article>
           <article class="module"><h3><code>server/scheduler.js</code></h3><p>Cockpit Phase B serial-first core: dry-run/plan-next, dependency-gated queueing, idempotency keys, optional cascade cancellation, and fresh-key retry. It transitions records only; agent execution dispatch is a later phase.</p></article>
+          <article class="module"><h3><code>server/context-snapshot.js</code></h3><p>Cockpit Phase D: immutable, frozen, redacted snapshots of what each agent received (section provenance, sizes, budget, exclusions/truncations, memory ids and scores, history range, route) with secret-pattern scrubbing and workspace-relative paths; bounded store, atomic writes, export and scoped wipe. Pairs with the leaf-only usage ledger and <code>/api/usage</code> aggregation.</p></article>
           <article class="module"><h3><code>renderer/</code></h3><p>React/TypeScript/Vite product UI: App shell, API/SSE client, CodeMirror editor, DiffView, sanitized Markdown, AgentThread, xterm terminal.</p></article>
           <article class="module"><h3><code>public/</code></h3><p>Dependency-free fallback UI with equivalent safety, auth, restore, staging, memory, context, diagnostics, and terminal surfaces (no rich editor/per-hunk React parity).</p></article>
           <article class="module"><h3><code>electron/</code></h3><p>Hardened main process and five-member preload bridge; tray close-to-tray, single instance, sender-validated IPC, full quit teardown.</p></article>
@@ -411,7 +412,7 @@ npm run desktop</code></pre>
             <tr><td>integration</td><td>HTTP/SSE/static/auth/body/query/method/cache and live route behaviour</td></tr>
           </tbody>
         </table>
-        <p><strong>Coverage:</strong> 99.3% executed non-empty lines across <code>server.js</code>, <code>server/*.js</code>, and <code>electron/*.js</code>, measured from V8 coverage produced by the normal <code>npm test</code> chain. Reproduce it with <code>npm run coverage</code>. Renderer/public browser code is excluded from that Node-side figure.</p>
+        <p><strong>Coverage:</strong> 99.4% executed non-empty lines across <code>server.js</code>, <code>server/*.js</code>, and <code>electron/*.js</code>, measured from V8 coverage produced by the normal <code>npm test</code> chain. Reproduce it with <code>npm run coverage</code>. Renderer/public browser code is excluded from that Node-side figure.</p>
       </section>
 
       <section id="releases">
