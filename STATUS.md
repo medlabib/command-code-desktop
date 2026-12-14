@@ -1247,7 +1247,7 @@ MCP registry ingestion bounded. Phase table counts remain test-pinned.
 
 | Guide item | State | Evidence |
 |---|---|---|
-| `npm test` with node:test | ✅ 353 tests | helpers 17, staging 11, sessions 8, agent 24, providers 14, tools 29, memory 3, mcp 6, telegram 11, swarm 7, filtering 9, auth 9, terminal 4, lifecycle 5, cli 13, public-fallback 92, electron-contract 15, electron-smoke 1, cockpit 30, integration 45 (+1 symlink skip) |
+| `npm test` with node:test | ✅ 358 tests | helpers 17, staging 11, sessions 8, agent 24, providers 14, tools 29, memory 3, mcp 6, telegram 11, swarm 7, filtering 9, auth 9, terminal 4, lifecycle 5, cli 13, public-fallback 92, electron-contract 15, electron-smoke 1, cockpit 35, integration 45 (+1 symlink skip) |
 | safeResolve + diff coverage | ✅ | `test/helpers.test.js` incl. traversal rejects |
 | Symlink canonical handling | ✅ code + test | `safeResolveReal`; symlink test skips where OS denies link creation |
 | Session persistence/migration | ✅ | v1→v2 migrate test; store rewritten as `{version:2}` verified live |
@@ -2564,3 +2564,42 @@ live provider call, publication, or visual review.
   handoff, lexical scoring + latency measurement + budget, persistence and
   hydration, API round-trip incl. export + wipe, dispatch goal seeding).
   Totals: **353 tests, 352 passing, 1 skipped** (cockpit 30).
+## Cockpit Phase F — persistent memory v2 + measured retrieval (2026-12-14)
+
+- **`server/memory-v2.js` (new).** Typed records (`fact` / `preference` /
+  `decision` / `convention` / `constraint`) with evidence references,
+  confidence, links, feedback counters, supersession (`supersedes` /
+  `supersededBy`) and revision. **Migration** from the v1 `memory.json` is
+  explicit and reversible: the v1 file is copied to `.v1-backup.json`
+  before any v2 write, a migration log records what happened, re-running
+  migration is a no-op, and `rollback` restores v1 and removes v2 (it
+  refuses when no backup exists). Agent text is never admitted silently:
+  it enters as a **candidate** (`pending` → admit/reject), deduped,
+  evidence-bearing, and only an admitted candidate becomes a record.
+  Superseded records stay inspectable but are excluded from retrieval and
+  default listings; forgetting a record cleans dangling supersession/link
+  references. Secret-shaped text is refused at every write.
+- **`server/memory-index.js` (new).** Lexical BM25-style scoring (k1 1.2,
+  b 0.75) with small recency, type, scope and feedback signals; every
+  result carries a `reason` (`bm25`, `recency`, `typeWeight`,
+  `scopeWeight`, `feedbackBias`, `matchedTerms`). **Abstention** happens
+  when there is no lexical evidence — not on a fixed absolute score
+  (BM25 values scale with corpus size; a fixed floor abstained on
+  single-record corpora). An optional inverted index path is implemented
+  and `benchmark()` measures scan vs index over the same queries and
+  recommends only when the indexed path is materially faster. No vector
+  store was added: the lexical baseline is measured first.
+- **API:** `GET /api/memory/v2` (records + candidates + migration paths),
+  `POST /api/memory/v2/items`, `PUT/DELETE /api/memory/v2/items/:id`,
+  `POST .../items/:id/feedback`, `GET/POST /api/memory/v2/candidates`,
+  `POST .../candidates/:id/(admit|reject)`, `GET /api/memory/v2/retrieve`
+  (limit, budget, scope, `useIndex`, optional `minScore`),
+  `GET /api/memory/v2/benchmark`, `POST /api/memory/v2/migrate` and
+  `/rollback`. Project memory is migrated at boot (backup first); all
+  routes are auth-gated; v2 is included in `/api/data/export` and a new
+  `memory-v2` wipe scope (project store only unless `all`).
+- **Tests:** 5 new specs in `test/cockpit.test.js` (migration/backup/
+  idempotence/rollback, candidate review lifecycle, supersession +
+  feedback + forget cleanup, BM25 reasons/scope/abstention/benchmark,
+  API round-trip incl. migration, export and wipe). Totals: **358 tests,
+  357 passing, 1 skipped** (cockpit 35).

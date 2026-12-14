@@ -33,6 +33,8 @@ const capabilities = require('./server/capabilities');
 const contextSnapshots = require('./server/context-snapshot');
 const usageLedger = require('./server/usage');
 const workingMemory = require('./server/working-memory');
+const memoryV2 = require('./server/memory-v2');
+const memoryIndex = require('./server/memory-index');
 const taskContracts = require('./server/tasks');
 const crypto = require('crypto');
 
@@ -142,6 +144,8 @@ function createServer(opts = {}) {
   taskStore.attachRoot(ROOT);
   contextSnapshots.attachRoot(ROOT);
   workingMemory.attachRoot(ROOT);
+  // Phase F: migrate the legacy v1 project memory once (v1 is backed up first).
+  try { memoryV2.migrateScope('project', ROOT); } catch (_) {}
   const scheduledRuns = new Map(); // engine runId -> durable task-run id
   let schedulerPumping = false;
   const emitFor = (runId) => (evt) => {
@@ -993,6 +997,93 @@ function createServer(opts = {}) {
       try { return sendJson(res, 200, { item: memory.createItem(body.text, body.scope === 'user' ? 'user' : 'project', ROOT, { tags: body.tags || [], source: body.source || 'manual', provenance: body.provenance || 'user' }) }); }
       catch (e) { return sendError(res, 400, String(e.message || e)); }
     }
+    /* ---------------- Cockpit Phase F: memory v2 + measured retrieval ------
+     * Typed, evidence-backed records with candidate review, supersession,
+     * feedback and export/rollback; lexical BM25 retrieval with explainable
+     * reasons and abstention, measured against the optional index. All
+     * routes are auth-gated (memory content is sensitive). */
+    if (p === '/api/memory/v2' && req.method === 'GET') {
+      if (!requireAuth(req, res)) return;
+      const includeSuperseded = q.get('includeSuperseded') === '1';
+      return sendJson(res, 200, {
+        version: memoryV2.STORE_VERSION,
+        items: memoryV2.allItems(ROOT, { includeSuperseded }),
+        candidates: memoryV2.listCandidates(ROOT, { status: q.get('status') || null }),
+        migration: { log: memoryV2.migrationLogPath('project', ROOT), backup: memoryV2.backupPath('project', ROOT) },
+      });
+    }
+    if (p === '/api/memory/v2/items' && req.method === 'POST') {
+      if (!requireAuth(req, res)) return;
+      const body = await readBody(req);
+      try { return sendJson(res, 200, { item: memoryV2.createItem(body.text, body.scope, ROOT, body) }); }
+      catch (e) { return sendError(res, 400, String(e.message || e)); }
+    }
+    if (p === '/api/memory/v2/candidates' && req.method === 'GET') {
+      if (!requireAuth(req, res)) return;
+      return sendJson(res, 200, { candidates: memoryV2.listCandidates(ROOT, { status: q.get('status') || null }) });
+    }
+    if (p === '/api/memory/v2/candidates' && req.method === 'POST') {
+      if (!requireAuth(req, res)) return;
+      const body = await readBody(req);
+      try { return sendJson(res, 200, { ok: true, ...memoryV2.addCandidate(body.text, body.scope, ROOT, body) }); }
+      catch (e) { return sendError(res, 400, String(e.message || e)); }
+    }
+    if (p === '/api/memory/v2/retrieve' && req.method === 'GET') {
+      if (!requireAuth(req, res)) return;
+      const items = memoryV2.allItems(ROOT, { includeSuperseded: false });
+      return sendJson(res, 200, memoryIndex.retrieve(items, q.get('q') || '', {
+        limit: Number(q.get('limit') || 8),
+        budgetChars: Number(q.get('budget') || 4000),
+        minScore: Number(q.get('minScore') || memoryIndex.DEFAULT_MIN_SCORE),
+        scope: q.get('scope') || null,
+        useIndex: q.get('useIndex') === '1',
+      }));
+    }
+    if (p === '/api/memory/v2/benchmark' && req.method === 'GET') {
+      if (!requireAuth(req, res)) return;
+      const qs = String(q.get('q') || '').split('|').map((s) => s.trim()).filter(Boolean);
+      const items = memoryV2.allItems(ROOT, { includeSuperseded: false });
+      return sendJson(res, 200, memoryIndex.benchmark(items, qs.length ? qs : ['build', 'test command'], {
+        iterations: Number(q.get('iterations') || 25), scope: q.get('scope') || null,
+      }));
+    }
+    if (p === '/api/memory/v2/migrate' && req.method === 'POST') {
+      if (!requireAuth(req, res)) return;
+      const body = await readBody(req).catch(() => ({}));
+      const scope = body.scope === 'user' ? 'user' : 'project';
+      try { return sendJson(res, 200, { ok: true, scope, ...memoryV2.migrateScope(scope, ROOT, { force: !!body.force }) }); }
+      catch (e) { return sendError(res, 400, String(e.message || e)); }
+    }
+    if (p === '/api/memory/v2/rollback' && req.method === 'POST') {
+      if (!requireAuth(req, res)) return;
+      const body = await readBody(req).catch(() => ({}));
+      const scope = body.scope === 'user' ? 'user' : 'project';
+      return sendJson(res, 200, { scope, ...memoryV2.rollbackScope(scope, ROOT) });
+    }
+    const memV2Cand = p.match(/^\/api\/memory\/v2\/candidates\/([^/]+)\/(admit|reject)$/);
+    if (memV2Cand && req.method === 'POST') {
+      if (!requireAuth(req, res)) return;
+      const body = await readBody(req).catch(() => ({}));
+      try { return sendJson(res, 200, memoryV2.decideCandidate(decodeURIComponent(memV2Cand[1]), memV2Cand[2], ROOT, body)); }
+      catch (e) { return sendError(res, 400, String(e.message || e)); }
+    }
+    const memV2Item = p.match(/^\/api\/memory\/v2\/items\/([^/]+)(?:\/(feedback))?$/);
+    if (memV2Item) {
+      if (!requireAuth(req, res)) return;
+      const id = decodeURIComponent(memV2Item[1]);
+      try {
+        if (memV2Item[2] === 'feedback' && req.method === 'POST') {
+          const body = await readBody(req).catch(() => ({}));
+          return sendJson(res, 200, { item: memoryV2.feedback(id, body.direction, ROOT) });
+        }
+        if (!memV2Item[2] && req.method === 'DELETE') return sendJson(res, 200, { ok: memoryV2.forgetItem(id, ROOT) });
+        if (!memV2Item[2] && (req.method === 'PUT' || req.method === 'POST')) {
+          const body = await readBody(req);
+          return sendJson(res, 200, { item: memoryV2.updateItem(id, body.text, ROOT, body) });
+        }
+        return sendError(res, 405, 'method not allowed');
+      } catch (e) { return sendError(res, 404, String(e.message || e)); }
+    }
     const memMatch = p.match(/^\/api\/memory\/([^/]+)$/);
     if (memMatch) {
       const id = decodeURIComponent(memMatch[1]);
@@ -1578,6 +1669,7 @@ function createServer(opts = {}) {
         tasks: taskStore.exportForRoot(ROOT),
         contextSnapshots: contextSnapshots.exportForRoot(ROOT),
         workingMemory: workingMemory.exportForRoot(),
+        memoryV2: memoryV2.exportAll(ROOT),
         memory: { project: memory.loadScope('project', ROOT).items, user: memory.loadScope('user', ROOT).items },
         suggestions: suggestionsFor(ROOT).filter((s) => s.status === 'pending'),
         stages: staging.listStages().map((s) => ({ id: s.id, runId: s.runId, path: s.path, tool: s.tool, status: s.status, createdAt: s.createdAt, add: s.add, del: s.del })),
@@ -1643,14 +1735,19 @@ function createServer(opts = {}) {
         const c = workingMemory.clearForRoot(ROOT);
         wiped.push('working-memory (' + c.runs + ')');
       };
+      const wipeMemoryV2 = () => {
+        const c = memoryV2.wipe(ROOT, { includeUser: scope === 'all' });
+        wiped.push('memory-v2 (' + c.records + ' records, ' + c.candidates + ' candidates)');
+      };
       if (scope === 'sessions' || scope === 'all') step('sessions', wipeSessions);
       if (scope === 'tasks' || scope === 'all') step('tasks', wipeTasks);
       if (scope === 'context' || scope === 'all') step('context', wipeContextSnapshots);
       if (scope === 'working-memory' || scope === 'all') step('working-memory', wipeWorkingMemory);
+      if (scope === 'memory-v2' || scope === 'all') step('memory-v2', wipeMemoryV2);
       if (scope === 'memory-project' || scope === 'all') step('memory-project', () => wipeMemory('project'));
       if (scope === 'memory-user' || scope === 'all') step('memory-user', () => wipeMemory('user'));
       if (scope === 'all') { step('suggestions', wipeSuggestions); step('telegram', wipeTelegram); step('stages+checkpoints', wipeStagesCheckpoints); }
-      if (!['sessions', 'tasks', 'context', 'working-memory', 'memory-project', 'memory-user', 'all'].includes(scope)) return sendError(res, 400, 'unknown scope: ' + scope);
+      if (!['sessions', 'tasks', 'context', 'working-memory', 'memory-v2', 'memory-project', 'memory-user', 'all'].includes(scope)) return sendError(res, 400, 'unknown scope: ' + scope);
       broadcast('workspace-changed', { root: ROOT });
       return sendJson(res, 200, { ok: true, wiped, errors: wipeErrors });
     }
@@ -1701,7 +1798,7 @@ function createServer(opts = {}) {
     },
     telegramState: () => telegramState(),
     telegramCtl: (body) => telegramCtl(body),
-    sessions, staging, terminal, memory, taskStore, scheduler, capabilities, contextSnapshots, workingMemory,
+    sessions, staging, terminal, memory, taskStore, scheduler, capabilities, contextSnapshots, workingMemory, memoryV2, memoryIndex,
   };
   return {
     server, api, getRoot: api.getRoot, setRoot: api.setRoot,
