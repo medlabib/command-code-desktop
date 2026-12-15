@@ -1543,7 +1543,7 @@ function createServer(opts = {}) {
      * Task/run content is user-authored and sensitive; reads and mutations
      * are gated like memory. Scheduler dispatch is serial and API-only. */
     if (p === '/api/capabilities' && req.method === 'GET') {
-      return sendJson(res, 200, { capabilities: capabilities.listCapabilities(), cliBaseline: capabilities.KNOWN_CLI_BASELINE });
+      return sendJson(res, 200, { capabilities: capabilities.listCapabilities(), cliBaseline: capabilities.KNOWN_CLI_BASELINE, drift: await capabilityDrift() });
     }
     if (p === '/api/tasks' && req.method === 'GET') {
       if (!requireAuth(req, res)) return;
@@ -2027,6 +2027,15 @@ function createServer(opts = {}) {
     audit.append({ kind: 'workflow.done', actor: 'server', summary: 'Workflow ' + id + ' completed', refs: { workflow: id } });
     return { ok: true, id, workflow: found.described, result };
   }
+  /* Outcome 7: capability drift probe — compare the installed CLI's reported
+   * version against the verified baseline; fail closed into warnings rather
+   * than trusting an unverified surface. No probe = cannot assess (warn). */
+  async function capabilityDrift() {
+    let version = null;
+    try { version = await cli.getVersion(); } catch (_) {}
+    const probe = version ? { version, outputFormats: ['json'] } : null;
+    return { version, ...capabilities.checkDrift(probe) };
+  }
   /* ---- Phase G/outcome-1: compact global command strip aggregate ---- */
   async function cockpitStatus() {
     const git = await wsapi.gitStatus(ROOT).catch(() => ({ unavailable: true }));
@@ -2055,6 +2064,8 @@ function createServer(opts = {}) {
     try { approvals = agent.listPendingApprovals().length; } catch (_) {}
     const recentErrors = audit.list({ limit: 50 }).filter((e) => /(^|\.)(error|failed)$/.test(e.kind)).slice(0, 3).map((e) => ({ ts: e.ts, kind: e.kind, summary: e.summary }));
     const warnings = [];
+    const drift = await capabilityDrift();
+    if (!drift.ok) warnings.push({ kind: 'capability-drift', message: drift.warnings.join('; ') });
     if (git && git.unavailable) warnings.push({ kind: 'git-unavailable', message: 'Git is unavailable in this environment — status is unknown, not clean.' });
     if (!providers.ccApiKey()) warnings.push({ kind: 'no-provider-key', message: 'No Command Code provider key is configured; API runs will fail until one is set.' });
     const bud = taskStore.getBudget();
@@ -2076,6 +2087,7 @@ function createServer(opts = {}) {
       usage: { totalTokens: total.totalTokens, provenance: total.provenance, leaves: total.leaves, cost: total.cost },
       budget: { thresholdTokens: bud.thresholdTokens || null, confirmed: bud.confirmed, over: budgetOver },
       controls: { cancel: true, pause: false, resume: false, note: 'Run cancellation is supported; pausing/resuming a live provider stream is not.' },
+      capabilityDrift: { ok: drift.ok, cliVersion: drift.version || null, warnings: drift.warnings },
       recentErrors,
       warnings,
     };

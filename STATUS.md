@@ -2717,6 +2717,13 @@ live provider call, publication, or visual review.
   events carry the worker's own `usage`; run children now record
   `usageTokens` (bounded int) and the task card shows `· N tok` alongside
   status/changed-files.
+- **Capability drift surfaced (outcome 7):** the CLI version probe is now
+  compared against the verified 0.44.x headless baseline on demand via
+  `capabilities.checkDrift`; `GET /api/capabilities` returns `drift {ok,
+  version, warnings}` and `/api/cockpit/status` mirrors it as
+  `capabilityDrift` plus a `capability-drift` warning when the baseline
+  cannot be confirmed (including "no CLI probe supplied" — fail-closed into
+  a visible warning, never silently trusted).
 - **Test:** 1 new spec (threshold pause keeps the task queued, status
   warning + `budget.over`, `controls` flags, confirm resumes to done) plus
   a per-child usage assertion. Totals: **366 tests, 365 passing, 1 skipped**

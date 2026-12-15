@@ -277,7 +277,7 @@ own bridge.
 | `server/mcp.js` | Deny-by-default MCP registry and permission gate |
 | `server/usage.js` | Cockpit Phase A normalized usage ledger (leaf-only sums, explicit provenance, no invented pricing) |
 | `server/tasks.js` | Cockpit Phase A task/run contracts, DAG validation, ready/blocked sets, event correlation |
-| `server/capabilities.js` | Cockpit Phase A honest capability registry (engine/tier/destination) + CLI drift guard |
+| `server/capabilities.js` | Cockpit Phase A honest capability registry (engine/tier/destination) + CLI drift guard — surfaced via `/api/capabilities` and the command strip |
 | `server/task-store.js` | Cockpit Phase B durable v1 task/run store (capped reads, atomic/coalesced writes, orphan recovery) + Phase C per-worker/stage children, isolation disclosure and review snapshot on runs |
 | `server/scheduler.js` | Cockpit Phase B serial-first scheduler core (dependency gates, idempotent attempts, cascade cancel, retry) + serial supervised API dispatch |
 | `server/context-snapshot.js` | Cockpit Phase D immutable, redacted context snapshots (section provenance, memory ids/scores, history range; secrets and absolute paths stripped) + usage ledger aggregation |
