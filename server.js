@@ -347,7 +347,7 @@ function createServer(opts = {}) {
     const requestedMode = String(body.mode || 'agent').toLowerCase();
     const KNOWN_MODES = ['plan', 'agent', 'accept', 'yolo', 'swarm', 'orchestrator'];
     const mode = KNOWN_MODES.includes(requestedMode) ? requestedMode : 'agent';
-    { const rec = runs.get(runId); if (rec) { rec.mode = mode; rec.engine = engine; } }
+    { const rec = runs.get(runId); if (rec) { rec.mode = mode; rec.engine = engine; rec.model = body.model || null; } }
     if (!engine) {
       runs.delete(runId);
       emit({ type: 'run-error', runId, error: 'Unknown engine "' + requestedEngine + '" (expected "api" or "cli")', errorCode: 'capability' });
@@ -1317,6 +1317,10 @@ function createServer(opts = {}) {
       const body = await readBody(req);
       return sendJson(res, 200, { ok: cancelRun(body.runId) });
     }
+    if (p === '/api/cockpit/status' && req.method === 'GET') {
+      if (!requireAuth(req, res)) return;
+      return sendJson(res, 200, await cockpitStatus());
+    }
     if (p === '/api/runs/list') return sendJson(res, 200, { runs: listRuns() });
     if (p === '/api/runs/cancel-worker' && req.method === 'POST') {
       if (!requireAuth(req, res)) return;
@@ -1973,6 +1977,54 @@ function createServer(opts = {}) {
     }
     audit.append({ kind: 'workflow.done', actor: 'server', summary: 'Workflow ' + id + ' completed', refs: { workflow: id } });
     return { ok: true, id, workflow: found.described, result };
+  }
+  /* ---- Phase G/outcome-1: compact global command strip aggregate ---- */
+  async function cockpitStatus() {
+    const git = await wsapi.gitStatus(ROOT).catch(() => ({ unavailable: true }));
+    const active = listRuns().map((r) => {
+      const rec = runs.get(r.runId) || {};
+      const mode = r.mode || 'agent';
+      let risk = mode === 'plan' ? 'read' : (mode === 'agent' ? 'supervised' : 'unattended');
+      if (r.engine === 'cli') risk = 'cli-yolo';
+      return {
+        runId: r.runId, engine: r.engine || 'api', mode, model: rec.model || null,
+        startedAt: r.startedAt || null, ageMs: r.ageMs || 0, idleMs: r.idleMs || 0, risk,
+        permissionNote: risk === 'cli-yolo'
+          ? 'Headless CLI: --yolo has no per-edit approval parity.'
+          : (risk === 'unattended' ? 'Unattended (auto-apply) — review the result.' : null),
+      };
+    });
+    const tasks = taskStore.listTasks();
+    const leaves = [];
+    for (const run of taskStore.listRuns()) {
+      if (!usageLedger.normalizeUsage(run.usage)) continue;
+      const entry = usageLedger.makeEntry(run.usage, { provenance: run.engine === 'cli' ? 'cli' : 'provider' });
+      if (entry) leaves.push(entry);
+    }
+    const total = usageLedger.sumLeaves(leaves);
+    let approvals = 0;
+    try { approvals = agent.listPendingApprovals().length; } catch (_) {}
+    const recentErrors = audit.list({ limit: 50 }).filter((e) => /(^|\.)(error|failed)$/.test(e.kind)).slice(0, 3).map((e) => ({ ts: e.ts, kind: e.kind, summary: e.summary }));
+    const warnings = [];
+    if (git && git.unavailable) warnings.push({ kind: 'git-unavailable', message: 'Git is unavailable in this environment — status is unknown, not clean.' });
+    if (!providers.ccApiKey()) warnings.push({ kind: 'no-provider-key', message: 'No Command Code provider key is configured; API runs will fail until one is set.' });
+    return {
+      workspace: {
+        name: path.basename(ROOT),
+        git: { repo: !!(git && git.repo), branch: (git && git.branch) || null, dirty: git && Array.isArray(git.files) ? git.files.length : 0, unavailable: !!(git && git.unavailable) },
+      },
+      activeRuns: active,
+      approvals: { pending: approvals },
+      tasks: {
+        running: tasks.filter((t) => t.status === 'running').length,
+        queued: tasks.filter((t) => t.status === 'queued').length,
+        blocked: tasks.filter((t) => t.status === 'blocked').length,
+        failed: tasks.filter((t) => t.status === 'failed').length,
+      },
+      usage: { totalTokens: total.totalTokens, provenance: total.provenance, leaves: total.leaves, cost: total.cost },
+      recentErrors,
+      warnings,
+    };
   }
   const api = {
     startRun, cancelRun, listRuns,

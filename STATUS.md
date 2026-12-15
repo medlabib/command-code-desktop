@@ -1247,7 +1247,7 @@ MCP registry ingestion bounded. Phase table counts remain test-pinned.
 
 | Guide item | State | Evidence |
 |---|---|---|
-| `npm test` with node:test | ✅ 364 tests | helpers 17, staging 11, sessions 8, agent 24, providers 14, tools 29, memory 3, mcp 6, telegram 11, swarm 7, filtering 9, auth 9, terminal 4, lifecycle 5, cli 13, public-fallback 92, electron-contract 15, electron-smoke 1, cockpit 41, integration 45 (+1 symlink skip) |
+| `npm test` with node:test | ✅ 365 tests | helpers 17, staging 11, sessions 8, agent 24, providers 14, tools 29, memory 3, mcp 6, telegram 11, swarm 7, filtering 9, auth 9, terminal 4, lifecycle 5, cli 13, public-fallback 92, electron-contract 15, electron-smoke 1, cockpit 42, integration 45 (+1 symlink skip) |
 | safeResolve + diff coverage | ✅ | `test/helpers.test.js` incl. traversal rejects |
 | Symlink canonical handling | ✅ code + test | `safeResolveReal`; symlink test skips where OS denies link creation |
 | Session persistence/migration | ✅ | v1→v2 migrate test; store rewritten as `{version:2}` verified live |
@@ -2672,3 +2672,28 @@ live provider call, publication, or visual review.
   with statuses/files/isolation/review; orchestrator stages correlated and
   cancellation finalizing the running stage while keeping completed stages).
   Totals: **364 tests, 363 passing, 1 skipped** (cockpit 41).
+## Cockpit outcome 1 — global command strip (2026-12-15)
+
+- **`GET /api/cockpit/status`** (auth-gated, bounded): returns workspace name
+  and Git tri-state (repo/branch/dirty/unavailable), active engine runs from
+  the live registry (engine, mode, model, elapsed/idle, risk class and
+  permission note), task counts (running/queued/blocked/failed), pending
+  approval count, **leaf-only** usage totals with provenance (provider/cli/
+  mixed, never invented cost), recent error kinds and warnings (git
+  unavailable, no provider key).
+- **Risk classes are explicit:** `plan` → read-only, `agent` →
+  supervised/gated, `yolo`/`accept`/`swarm`/`orchestrator` → unattended
+  (auto-apply, review the result), and any `engine: cli` run → `cli-yolo`
+  with the note that headless `--yolo` has no per-edit approval parity.
+  The strip never presents CLI runs as approval parities.
+- **Renderer:** new `CommandStrip` component rendered directly under the top
+  bar on every view: workspace, Git state, active-run chips with elapsed
+  time + model + risk + cancel (via `/api/runs/cancel`), task counts,
+  approval count, usage tokens + provenance, warnings and last error. It
+  polls every 5 s and refreshes on SSE events. `npm run build` passes.
+- **Tests:** 1 new spec (`cockpit status strip aggregate`) covering an active
+  governed API run, completion + usage/provenance, a parked approval count,
+  and an unattended swarm run labelled distinctly. Totals: **365 tests, 364
+  passing, 1 skipped** (cockpit 42). Live run records now also retain the
+  requested model for display (fixed a TDZ bug where `model` was read before
+  declaration in `startRun`).

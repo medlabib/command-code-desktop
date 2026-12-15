@@ -10,6 +10,7 @@ import { DiffView } from './components/DiffView';
 import { AgentThread, type ThreadItem } from './components/AgentThread';
 import { TerminalView } from './components/TerminalView';
 import { CockpitView } from './components/CockpitView';
+import { CommandStrip } from './components/CommandStrip';
 
 const MODE_LABELS: Record<string, string> = { plan: 'Plan', agent: 'Agent', yolo: 'YOLO', swarm: 'Swarm', orchestrator: 'Orchestrator', accept: 'Accept' };
 const MODE_RISK: Record<string, string> = { plan: 'safe Ãƒâ€šÃ‚Â· read-only', agent: 'gated Ãƒâ€šÃ‚Â· staged review', yolo: 'high risk Ãƒâ€šÃ‚Â· auto-applies', swarm: 'parallel workers', orchestrator: 'staged pipeline', accept: 'auto-accept' };
@@ -1535,6 +1536,7 @@ export function App() {
           {window.ccDesktop?.isDesktop && <span className="desk-badge">ÃƒÂ°Ã…Â¸Ã¢â‚¬â€œÃ‚Â¥ Desktop</span>}
         </div>
       </header>
+      <CommandStrip />
       {serverDown && (
         <div className="server-down-banner" role="alert">
           ⚠ Backend server unreachable — this UI needs the Node server. Run <code>node server.js</code> (port 5173) alongside <code>npm run dev</code>, or open <code>http://127.0.0.1:5173</code> directly. Retrying automatically…
