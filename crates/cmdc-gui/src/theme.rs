@@ -590,6 +590,10 @@ pub fn highlight_job(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::Mutex;
+
+    /// Tests that touch the global current theme must not run concurrently.
+    static THEME_TEST_LOCK: Mutex<()> = Mutex::new(());
 
     #[test]
     fn themes_are_unique_and_complete() {
@@ -610,6 +614,7 @@ mod tests {
 
     #[test]
     fn highlight_colors_keywords_strings_comments_numbers() {
+        let _guard = THEME_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let t = find("midnight");
         set_current(&t);
         let job = highlight_job(
@@ -631,6 +636,7 @@ mod tests {
 
     #[test]
     fn activate_switches_current_theme() {
+        let _guard = THEME_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let (td, vis) = activate("nord");
         assert_eq!(td.id, "nord");
         assert_eq!(current().id, "nord");
