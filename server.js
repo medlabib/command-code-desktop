@@ -151,6 +151,7 @@ function createServer(opts = {}) {
   audit.attachRoot(ROOT);
   const scheduledRuns = new Map(); // engine runId -> durable task-run id
   let schedulerPumping = false;
+  let budgetPaused = false; // budget threshold reached: dispatch paused until confirmed
   const emitFor = (runId) => (evt) => {
     const rec = runs.get(runId);
     if (rec) rec.lastEventAt = Date.now();
@@ -549,6 +550,11 @@ function createServer(opts = {}) {
       c.finishedAt = Date.now();
       if (evt.error) c.error = String(evt.error).slice(0, 300);
       if (Array.isArray(evt.changedFiles)) c.changedFiles = evt.changedFiles.length;
+      if (evt.usage && typeof evt.usage === "object") {
+        const u = evt.usage;
+        const tk = Number(u.totalTokens != null ? u.totalTokens : (u.total_tokens != null ? u.total_tokens : (Number(u.prompt_tokens || 0) + Number(u.completion_tokens || 0))));
+        if (Number.isFinite(tk) && tk >= 0) c.usageTokens = (Number(c.usageTokens) || 0) + tk;
+      }
       taskStore.updateRun(taskRunId, { children });
       return true;
     }
@@ -634,6 +640,23 @@ function createServer(opts = {}) {
         broadcast('agent-event', { type: 'task-updated', taskId: task.id, runId: run.id, status: 'failed', error: reason });
         queueMicrotask(() => pumpTaskQueue());
         return;
+      }
+      // Budget gate: when a threshold is configured and leaf usage has reached
+      // it, stop dispatching until the user confirms. The queue is not
+      // destroyed — the run stays queued and resumes after confirmation.
+      const bud = taskStore.getBudget();
+      if (bud.thresholdTokens > 0 && !bud.confirmed) {
+        const totalTokens = usageSummary().total.totalTokens;
+        if (totalTokens >= bud.thresholdTokens) {
+          if (!budgetPaused) {
+            budgetPaused = true;
+            broadcast('agent-event', {
+              type: 'budget-paused', taskId: task.id, runId: run.id,
+              totalTokens, thresholdTokens: bud.thresholdTokens,
+            });
+          }
+          return;
+        }
       }
       const session = sessions.newSession(ROOT, { title: 'Cockpit: ' + (task.title || task.goal).slice(0, 100), mode: run.mode, model: run.model });
       taskStore.setRunStatus(run.id, 'starting', { sessionId: session.id });
@@ -1700,7 +1723,9 @@ function createServer(opts = {}) {
         if (entry) leaves.push(entry);
       }
       const total = usageLedger.sumLeaves(leaves);
-      const budget = usageLedger.checkBudget(total, Number(q.get('budget') || 0));
+      const storedBudget = taskStore.getBudget();
+      const effectiveThreshold = Number(q.get('budget') || 0) || storedBudget.thresholdTokens;
+      const budget = { ...usageLedger.checkBudget(total, effectiveThreshold), thresholdTokens: effectiveThreshold || null, confirmed: storedBudget.confirmed };
       return sendJson(res, 200, {
         runs: selected.length,
         withUsage: leaves.length,
@@ -1710,6 +1735,30 @@ function createServer(opts = {}) {
       });
     }
 
+    /* Budget threshold (usage ledger): dispatch pauses for confirmation when
+     * the leaf total reaches the configured threshold; confirm resumes the
+     * queue. Setting a new threshold requires fresh confirmation. */
+    if (p === '/api/usage/budget' && req.method === 'POST') {
+      if (!requireAuth(req, res)) return;
+      const body = await readBody(req).catch(() => ({}));
+      try {
+        const b = taskStore.setBudget({ thresholdTokens: body.thresholdTokens });
+        budgetPaused = false;
+        audit.append({ kind: 'budget.set', actor: 'user', summary: 'Usage budget threshold set to ' + (b.thresholdTokens || 'off'), refs: {} });
+        pumpTaskQueue();
+        return sendJson(res, 200, { ok: true, budget: b });
+      } catch (e) { return sendError(res, 400, String(e.message || e)); }
+    }
+    if (p === '/api/usage/budget/confirm' && req.method === 'POST') {
+      if (!requireAuth(req, res)) return;
+      try {
+        const b = taskStore.confirmBudget();
+        budgetPaused = false;
+        audit.append({ kind: 'budget.confirmed', actor: 'user', summary: 'Usage budget pause confirmed — dispatch resumed', refs: {} });
+        pumpTaskQueue();
+        return sendJson(res, 200, { ok: true, budget: b });
+      } catch (e) { return sendError(res, 400, String(e.message || e)); }
+    }
     /* ---------------- Cockpit Phase E: fast working memory -----------------
      * Bounded per-run working set (facts/decisions/files/next), explicit
      * invalidation, minimized handoff packages, lexical retrieval with
@@ -2008,6 +2057,9 @@ function createServer(opts = {}) {
     const warnings = [];
     if (git && git.unavailable) warnings.push({ kind: 'git-unavailable', message: 'Git is unavailable in this environment — status is unknown, not clean.' });
     if (!providers.ccApiKey()) warnings.push({ kind: 'no-provider-key', message: 'No Command Code provider key is configured; API runs will fail until one is set.' });
+    const bud = taskStore.getBudget();
+    const budgetOver = bud.thresholdTokens > 0 && total.totalTokens >= bud.thresholdTokens;
+    if (budgetOver && !bud.confirmed) warnings.push({ kind: 'budget-paused', message: 'Usage budget threshold reached (' + total.totalTokens + ' / ' + bud.thresholdTokens + ' tokens) — dispatch paused until confirmed.' });
     return {
       workspace: {
         name: path.basename(ROOT),
@@ -2022,6 +2074,8 @@ function createServer(opts = {}) {
         failed: tasks.filter((t) => t.status === 'failed').length,
       },
       usage: { totalTokens: total.totalTokens, provenance: total.provenance, leaves: total.leaves, cost: total.cost },
+      budget: { thresholdTokens: bud.thresholdTokens || null, confirmed: bud.confirmed, over: budgetOver },
+      controls: { cancel: true, pause: false, resume: false, note: 'Run cancellation is supported; pausing/resuming a live provider stream is not.' },
       recentErrors,
       warnings,
     };

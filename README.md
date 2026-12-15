@@ -16,7 +16,7 @@
   <img alt="TypeScript" src="https://img.shields.io/badge/TypeScript-3178C6?logo=typescript&logoColor=white" />
   <img alt="React" src="https://img.shields.io/badge/React-20232A?logo=react&logoColor=61DAFB" />
   <img alt="Electron" src="https://img.shields.io/badge/Electron-47848F?logo=electron&logoColor=white" />
-  <img alt="365 specs · 364 passing · 1 skipped" src="https://img.shields.io/badge/tests-364%20passing-brightgreen" />
+  <img alt="366 specs · 365 passing · 1 skipped" src="https://img.shields.io/badge/tests-365%20passing-brightgreen" />
   <img alt="Application line coverage 99.5 percent" src="https://img.shields.io/badge/coverage-99.5%25-brightgreen" />
   <img alt="CI" src="https://github.com/command-code/command-code-desktop/actions/workflows/ci.yml/badge.svg" />
   <img alt="Windows release" src="https://github.com/command-code/command-code-desktop/actions/workflows/release.yml/badge.svg" />
@@ -86,7 +86,7 @@ npm run dist:dir   # unpacked build for smoke-testing
 | Surface | What it does |
 |---|---|
 | **Top bar** | Workspace, branch, run status, model picker, compact Plan/Agent/YOLO selector, Swarm/Orchestrator/engine menu, auth status |
-| **Command strip** | Always-visible: workspace/Git state, active run (engine/mode/model/elapsed/risk) with cancel, task counts, approval count, leaf usage with provenance, warnings/errors — CLI headless runs are labelled separately from staged API approvals |
+| **Command strip** | Always-visible: workspace/Git state, active run (engine/mode/model/elapsed/risk) with cancel, task counts, approval count, leaf usage with provenance, budget threshold + pause/confirm, warnings/errors — CLI headless runs are labelled separately from staged API approvals |
 | **Activity rail + sidebar** | Explorer · Search · Source Control · Sessions · Memory · Settings; one view at a time, resizable/hideable, layout persisted |
 | **Center** | CodeMirror 6 editor tabs with dirty state and save, per-hunk diff review, status bar |
 | **Agent pane** | Markdown thread, collapsible tool cards, staged-edit cards, approval bar, run summary, file/selection attachments, per-worker Swarm status and cancel |

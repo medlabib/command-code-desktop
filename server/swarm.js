@@ -151,7 +151,7 @@ async function runSwarm({ runId, sessionId, root, model, modelMeta, goal, emit, 
       const cancelled = wc.signal.aborted;
       task.changedFiles = r.changedFiles || [];
       task._ok = !!r.ok && !cancelled;
-      emit({ type: 'swarm-task-done', runId, index: task.index, title: task.title, ok: !!r.ok && !cancelled, cancelled, worktree: task.worktree, changedFiles: task.changedFiles, text: (r.text || '').slice(0, 1500) });
+      emit({ type: 'swarm-task-done', runId, index: task.index, title: task.title, ok: !!r.ok && !cancelled, cancelled, worktree: task.worktree, changedFiles: task.changedFiles, usage: r.usage || null, text: (r.text || '').slice(0, 1500) });
       tl({ type: 'swarm-task-done', index: task.index, title: task.title, ok: !!r.ok && !cancelled, cancelled, changedFiles: task.changedFiles, text: (r.text || '').slice(0, 1500) });
       return { index: task.index, ok: !!r.ok && !cancelled, cancelled, worktree: task.worktree, changedFiles: task.changedFiles, text: (r.text || '').slice(0, 1500) };
     } catch (e) {
@@ -276,7 +276,7 @@ async function runOrchestrator({ runId, sessionId, root, model, modelMeta, goal,
     });
     results.push({ index: stage.index, title: stage.title, ok: !!r.ok, text: (r.text || '').slice(0, 1200) });
     history.push({ role: 'user', content: stage.prompt }, { role: 'assistant', content: r.text || '(stage failed)' });
-    emit({ type: 'orch-stage-done', runId, index: stage.index, title: stage.title, ok: !!r.ok, worktree: wt });
+    emit({ type: 'orch-stage-done', runId, index: stage.index, title: stage.title, ok: !!r.ok, worktree: wt, usage: r.usage || null });
     tl({ type: 'orch-stage-done', index: stage.index, title: stage.title, ok: !!r.ok });
     if (signal && signal.aborted) break;
     // Dependent stages build on this stage's output: a failed stage stops

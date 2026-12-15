@@ -130,7 +130,7 @@ export interface CockpitRun {
   finishedAt?: number | null;
   isolated?: boolean | null;
   permissionNote?: string | null;
-  children?: { index: number; kind: 'worker' | 'stage'; title: string; status: string; changedFiles: number; error?: string | null }[];
+  children?: { index: number; kind: 'worker' | 'stage'; title: string; status: string; changedFiles: number; usageTokens?: number | null; error?: string | null }[];
   review?: { workers?: { index: number; title: string; ok: boolean; changedFiles: number }[] } | null;
 }
 

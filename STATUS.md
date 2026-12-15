@@ -1,4 +1,4 @@
-# STATUS — Command Code Desktop (0.0.1-alpha)
+﻿# STATUS — Command Code Desktop (0.0.1-alpha)
 
 Living status record against `IMPLEMENTATION_GUIDE.md` phases. Updated 2026-12-13 (round 165).
 Related roadmap doc: `COCKPIT_PLAN.md` (proposed cockpit surface — task graph, per-agent context/usage observability; not yet implemented).
@@ -1247,7 +1247,7 @@ MCP registry ingestion bounded. Phase table counts remain test-pinned.
 
 | Guide item | State | Evidence |
 |---|---|---|
-| `npm test` with node:test | ✅ 365 tests | helpers 17, staging 11, sessions 8, agent 24, providers 14, tools 29, memory 3, mcp 6, telegram 11, swarm 7, filtering 9, auth 9, terminal 4, lifecycle 5, cli 13, public-fallback 92, electron-contract 15, electron-smoke 1, cockpit 42, integration 45 (+1 symlink skip) |
+| `npm test` with node:test | ✅ 366 tests | helpers 17, staging 11, sessions 8, agent 24, providers 14, tools 29, memory 3, mcp 6, telegram 11, swarm 7, filtering 9, auth 9, terminal 4, lifecycle 5, cli 13, public-fallback 92, electron-contract 15, electron-smoke 1, cockpit 43, integration 45 (+1 symlink skip) |
 | safeResolve + diff coverage | ✅ | `test/helpers.test.js` incl. traversal rejects |
 | Symlink canonical handling | ✅ code + test | `safeResolveReal`; symlink test skips where OS denies link creation |
 | Session persistence/migration | ✅ | v1→v2 migrate test; store rewritten as `{version:2}` verified live |
@@ -2697,3 +2697,27 @@ live provider call, publication, or visual review.
   passing, 1 skipped** (cockpit 42). Live run records now also retain the
   requested model for display (fixed a TDZ bug where `model` was read before
   declaration in `startRun`).
+
+## Cockpit refinements — budget pause/confirm, explicit controls, per-worker usage (2026-12-15)
+
+- **Usage budget with pause-for-confirmation:** threshold stored in the
+  workspace task store (`GET/POST /api/usage/budget`, `POST
+  /api/usage/budget/confirm`; survives reload; per-workspace). Dispatch
+  pauses at the threshold (`usageSummary` leaf total >= threshold and not
+  confirmed) without destroying the queued run; `budget-paused` is
+  broadcast, `/api/cockpit/status` reports `budget {thresholdTokens,
+  confirmed, over}` + a warning, and the strip shows `budget: N / T tok ·
+  paused`. Confirming resumes the queue; a new threshold requires fresh
+  confirmation. Audited (`budget.set` / `budget.confirmed`).
+- **Controls stated explicitly:** `/api/cockpit/status` now includes
+  `controls: { cancel: true, pause: false, resume: false, note }` — the
+  strip's cancel works; pausing/resuming a live provider stream is not
+  claimed.
+- **Per-worker usage:** swarm/orchestrator `*-task-done` / `orch-stage-done`
+  events carry the worker's own `usage`; run children now record
+  `usageTokens` (bounded int) and the task card shows `· N tok` alongside
+  status/changed-files.
+- **Test:** 1 new spec (threshold pause keeps the task queued, status
+  warning + `budget.over`, `controls` flags, confirm resumes to done) plus
+  a per-child usage assertion. Totals: **366 tests, 365 passing, 1 skipped**
+  (cockpit 43).
