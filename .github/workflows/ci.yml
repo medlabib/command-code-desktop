@@ -5,44 +5,31 @@ on:
     branches: [main]
   pull_request:
 
-permissions:
-  contents: read
-
 jobs:
-  test-windows:
+  rust:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
-
-      - uses: actions/setup-node@v4
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
         with:
-          node-version: 20
-          cache: npm
-
-      - name: Install dependencies (clean, fetches Electron binary)
-        run: npm ci
-
-      - name: Syntax + type check
-        run: npm run check
-
-      - name: Test suite
-        run: npm test
-
-      - name: Build renderer
-        run: npm run build
-
-      - name: Spawn-capable smoke (real Git, fixture tests, worktree)
-        run: node scripts/ci-smoke.js
-
-      - name: Build unpacked Windows app (no publish)
-        run: npx electron-builder --win --x64 --dir --publish never
-
-      - name: Packaged launch smoke (unpacked exe, isolated fixture)
-        run: node scripts/ci-packaged-smoke.js
-
-      - name: Upload unpacked app artifact
+          components: rustfmt, clippy
+      - name: Cache cargo
+        uses: Swatinem/rust-cache@v2
+      - name: Format check
+        run: cargo fmt --all -- --check
+      - name: Clippy (deny warnings)
+        run: cargo clippy --workspace --all-targets -- -D warnings
+      - name: Tests
+        run: cargo test --workspace
+      - name: Release build
+        run: cargo build --release
+      - name: Headless self test
+        run: .\target\release\command-code-desktop.exe --selftest
+        shell: pwsh
+      - name: Upload executable
         uses: actions/upload-artifact@v4
         with:
-          name: command-code-desktop-unpacked-${{ github.sha }}
-          path: dist-app/win-unpacked
+          name: command-code-desktop-windows
+          path: target/release/command-code-desktop.exe
           if-no-files-found: error

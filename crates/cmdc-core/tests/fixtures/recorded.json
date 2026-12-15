@@ -1,0 +1,1822 @@
+{
+  "recordedAt": "2026-12-15T15:10:14.045Z",
+  "source": "original JS implementation",
+  "usage": {
+    "normalize": [
+      {
+        "input": {
+          "prompt_tokens": 10,
+          "completion_tokens": 5,
+          "total_tokens": 15
+        },
+        "expected": {
+          "inputTokens": 10,
+          "outputTokens": 5,
+          "cachedInputTokens": 0,
+          "reasoningTokens": 0,
+          "totalTokens": 15
+        }
+      },
+      {
+        "input": {
+          "input_tokens": 100,
+          "output_tokens": 40,
+          "total_tokens": 140,
+          "input_tokens_details": {
+            "cached_tokens": 30
+          },
+          "output_tokens_details": {
+            "reasoning_tokens": 12
+          }
+        },
+        "expected": {
+          "inputTokens": 100,
+          "outputTokens": 40,
+          "cachedInputTokens": 30,
+          "reasoningTokens": 12,
+          "totalTokens": 140
+        }
+      },
+      {
+        "input": {
+          "prompt_tokens": 0,
+          "completion_tokens": 0
+        },
+        "expected": null
+      },
+      {
+        "input": {},
+        "expected": null
+      },
+      {
+        "input": {
+          "promptTokenCount": 7,
+          "candidatesTokenCount": 3
+        },
+        "expected": {
+          "inputTokens": 7,
+          "outputTokens": 3,
+          "cachedInputTokens": 0,
+          "reasoningTokens": 0,
+          "totalTokens": 10
+        }
+      },
+      {
+        "input": {
+          "prompt_tokens": 10,
+          "completion_tokens": 5
+        },
+        "expected": {
+          "inputTokens": 10,
+          "outputTokens": 5,
+          "cachedInputTokens": 0,
+          "reasoningTokens": 0,
+          "totalTokens": 15
+        }
+      }
+    ],
+    "normalizeNull": null,
+    "makeEntry": [
+      {
+        "input": {
+          "prompt_tokens": 1,
+          "completion_tokens": 2
+        },
+        "opts": {
+          "provenance": "provider",
+          "durationMs": 50,
+          "toolCalls": 3
+        },
+        "expected": {
+          "inputTokens": 1,
+          "outputTokens": 2,
+          "cachedInputTokens": 0,
+          "reasoningTokens": 0,
+          "totalTokens": 3,
+          "durationMs": 50,
+          "toolCalls": 3,
+          "testRuns": 0,
+          "provenance": "provider",
+          "cost": null
+        }
+      },
+      {
+        "input": {
+          "prompt_tokens": 1
+        },
+        "opts": {
+          "provenance": "cli"
+        },
+        "expected": {
+          "inputTokens": 1,
+          "outputTokens": 0,
+          "cachedInputTokens": 0,
+          "reasoningTokens": 0,
+          "totalTokens": 1,
+          "durationMs": null,
+          "toolCalls": 0,
+          "testRuns": 0,
+          "provenance": "cli",
+          "cost": null
+        }
+      },
+      {
+        "input": {
+          "prompt_tokens": 1
+        },
+        "opts": {
+          "provenance": "provider",
+          "cost": {
+            "amount": 0.01,
+            "currency": "USD",
+            "source": "price-sheet",
+            "asOf": 1
+          }
+        },
+        "expected": {
+          "inputTokens": 1,
+          "outputTokens": 0,
+          "cachedInputTokens": 0,
+          "reasoningTokens": 0,
+          "totalTokens": 1,
+          "durationMs": null,
+          "toolCalls": 0,
+          "testRuns": 0,
+          "provenance": "provider",
+          "cost": {
+            "amount": 0.01,
+            "currency": "USD",
+            "source": "price-sheet",
+            "asOf": 1
+          }
+        }
+      }
+    ],
+    "makeEntryInvalid": [
+      {
+        "input": {
+          "prompt_tokens": 1
+        },
+        "opts": {
+          "provenance": "mixed"
+        },
+        "result": {
+          "ok": false,
+          "error": "usage entry requires a leaf provenance (provider|cli|estimated), got: mixed"
+        }
+      },
+      {
+        "input": {
+          "prompt_tokens": 1
+        },
+        "opts": {},
+        "result": {
+          "ok": false,
+          "error": "usage entry requires a leaf provenance (provider|cli|estimated), got: undefined"
+        }
+      }
+    ],
+    "sumLeaves": {
+      "leaves": {
+        "inputTokens": 30,
+        "outputTokens": 10,
+        "cachedInputTokens": 0,
+        "reasoningTokens": 0,
+        "totalTokens": 40,
+        "durationMs": 300,
+        "toolCalls": 2,
+        "testRuns": 0,
+        "cost": null,
+        "provenance": "mixed",
+        "leaves": 2
+      },
+      "withAggregate": {
+        "inputTokens": 30,
+        "outputTokens": 10,
+        "cachedInputTokens": 0,
+        "reasoningTokens": 0,
+        "totalTokens": 40,
+        "durationMs": 300,
+        "toolCalls": 2,
+        "testRuns": 0,
+        "cost": null,
+        "provenance": "mixed",
+        "leaves": 2
+      },
+      "single": {
+        "inputTokens": 10,
+        "outputTokens": 5,
+        "cachedInputTokens": 0,
+        "reasoningTokens": 0,
+        "totalTokens": 15,
+        "durationMs": 100,
+        "toolCalls": 0,
+        "testRuns": 0,
+        "cost": null,
+        "provenance": "provider",
+        "leaves": 1
+      },
+      "empty": {
+        "inputTokens": 0,
+        "outputTokens": 0,
+        "cachedInputTokens": 0,
+        "reasoningTokens": 0,
+        "totalTokens": 0,
+        "durationMs": null,
+        "toolCalls": 0,
+        "testRuns": 0,
+        "cost": null,
+        "provenance": null,
+        "leaves": 0
+      },
+      "aggregateOnly": {
+        "inputTokens": 0,
+        "outputTokens": 0,
+        "cachedInputTokens": 0,
+        "reasoningTokens": 0,
+        "totalTokens": 0,
+        "durationMs": null,
+        "toolCalls": 0,
+        "testRuns": 0,
+        "cost": null,
+        "provenance": null,
+        "leaves": 0
+      }
+    },
+    "checkBudget": [
+      {
+        "total": {
+          "totalTokens": 1500
+        },
+        "limit": 1000,
+        "expected": {
+          "over": true,
+          "totalTokens": 1500,
+          "thresholdTokens": 1000
+        }
+      },
+      {
+        "total": {
+          "totalTokens": 1500
+        },
+        "limit": 2000,
+        "expected": {
+          "over": false,
+          "totalTokens": 1500,
+          "thresholdTokens": 2000
+        }
+      },
+      {
+        "total": {
+          "totalTokens": 1500
+        },
+        "limit": null,
+        "expected": {
+          "over": false,
+          "totalTokens": 1500,
+          "thresholdTokens": null
+        }
+      },
+      {
+        "total": {
+          "totalTokens": 1500
+        },
+        "limit": 0,
+        "expected": {
+          "over": false,
+          "totalTokens": 1500,
+          "thresholdTokens": null
+        }
+      }
+    ]
+  },
+  "tasks": {
+    "validateTask": [
+      {
+        "input": {
+          "id": "t1",
+          "goal": "do a thing"
+        },
+        "result": {
+          "ok": true,
+          "value": {
+            "id": "t1",
+            "projectId": "default",
+            "title": "do a thing",
+            "goal": "do a thing",
+            "acceptanceCriteria": [],
+            "status": "draft",
+            "dependencies": [],
+            "parentTaskId": null,
+            "assignedRunId": null,
+            "priority": 0,
+            "createdAt": 1797347414047,
+            "planRevision": 1
+          }
+        }
+      },
+      {
+        "input": {
+          "id": "t2",
+          "goal": "with deps",
+          "dependencies": [
+            "t1"
+          ],
+          "acceptanceCriteria": [
+            "c1",
+            "c2"
+          ],
+          "priority": 3
+        },
+        "result": {
+          "ok": true,
+          "value": {
+            "id": "t2",
+            "projectId": "default",
+            "title": "with deps",
+            "goal": "with deps",
+            "acceptanceCriteria": [
+              "c1",
+              "c2"
+            ],
+            "status": "draft",
+            "dependencies": [
+              "t1"
+            ],
+            "parentTaskId": null,
+            "assignedRunId": null,
+            "priority": 3,
+            "createdAt": 1797347414047,
+            "planRevision": 1
+          }
+        }
+      },
+      {
+        "input": {
+          "id": "t3",
+          "goal": ""
+        },
+        "result": {
+          "ok": false,
+          "error": "task goal is required"
+        }
+      },
+      {
+        "input": {
+          "id": "t4",
+          "goal": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+        },
+        "result": {
+          "ok": false,
+          "error": "task goal exceeds 8000 chars"
+        }
+      },
+      {
+        "input": {
+          "id": "t5",
+          "goal": "g",
+          "status": "weird"
+        },
+        "result": {
+          "ok": false,
+          "error": "unknown task status: weird"
+        }
+      },
+      {
+        "input": {
+          "id": "t6",
+          "goal": "g",
+          "dependencies": [
+            "bad id!"
+          ]
+        },
+        "result": {
+          "ok": false,
+          "error": "invalid dependency id: bad id!"
+        }
+      },
+      {
+        "input": {
+          "id": "t7",
+          "goal": "g",
+          "dependencies": [
+            "t1",
+            "t1"
+          ]
+        },
+        "result": {
+          "ok": false,
+          "error": "duplicate dependency ids"
+        }
+      }
+    ],
+    "validatePlan": [
+      {
+        "input": [
+          {
+            "id": "a",
+            "goal": "goal a",
+            "createdAt": 1000,
+            "updatedAt": 1000
+          },
+          {
+            "id": "b",
+            "goal": "goal b",
+            "createdAt": 1000,
+            "updatedAt": 1000,
+            "dependencies": [
+              "a"
+            ]
+          }
+        ],
+        "result": {
+          "ok": true,
+          "value": [
+            {
+              "id": "a",
+              "projectId": "default",
+              "title": "goal a",
+              "goal": "goal a",
+              "acceptanceCriteria": [],
+              "status": "draft",
+              "dependencies": [],
+              "parentTaskId": null,
+              "assignedRunId": null,
+              "priority": 0,
+              "createdAt": 1000,
+              "planRevision": 1
+            },
+            {
+              "id": "b",
+              "projectId": "default",
+              "title": "goal b",
+              "goal": "goal b",
+              "acceptanceCriteria": [],
+              "status": "draft",
+              "dependencies": [
+                "a"
+              ],
+              "parentTaskId": null,
+              "assignedRunId": null,
+              "priority": 0,
+              "createdAt": 1000,
+              "planRevision": 1
+            }
+          ]
+        }
+      },
+      {
+        "input": [
+          {
+            "id": "a",
+            "goal": "goal a",
+            "createdAt": 1000,
+            "updatedAt": 1000,
+            "dependencies": [
+              "b"
+            ]
+          },
+          {
+            "id": "b",
+            "goal": "goal b",
+            "createdAt": 1000,
+            "updatedAt": 1000
+          }
+        ],
+        "result": {
+          "ok": true,
+          "value": [
+            {
+              "id": "a",
+              "projectId": "default",
+              "title": "goal a",
+              "goal": "goal a",
+              "acceptanceCriteria": [],
+              "status": "draft",
+              "dependencies": [
+                "b"
+              ],
+              "parentTaskId": null,
+              "assignedRunId": null,
+              "priority": 0,
+              "createdAt": 1000,
+              "planRevision": 1
+            },
+            {
+              "id": "b",
+              "projectId": "default",
+              "title": "goal b",
+              "goal": "goal b",
+              "acceptanceCriteria": [],
+              "status": "draft",
+              "dependencies": [],
+              "parentTaskId": null,
+              "assignedRunId": null,
+              "priority": 0,
+              "createdAt": 1000,
+              "planRevision": 1
+            }
+          ]
+        }
+      },
+      {
+        "input": [
+          {
+            "id": "a",
+            "goal": "goal a",
+            "createdAt": 1000,
+            "updatedAt": 1000,
+            "dependencies": [
+              "missing"
+            ]
+          }
+        ],
+        "result": {
+          "ok": false,
+          "error": "task a depends on unknown task missing"
+        }
+      },
+      {
+        "input": [
+          {
+            "id": "a",
+            "goal": "goal a",
+            "createdAt": 1000,
+            "updatedAt": 1000,
+            "dependencies": [
+              "a"
+            ]
+          }
+        ],
+        "result": {
+          "ok": false,
+          "error": "task a depends on itself"
+        }
+      },
+      {
+        "input": [
+          {
+            "id": "a",
+            "goal": "goal a",
+            "createdAt": 1000,
+            "updatedAt": 1000
+          },
+          {
+            "id": "a",
+            "goal": "goal a",
+            "createdAt": 1000,
+            "updatedAt": 1000
+          }
+        ],
+        "result": {
+          "ok": false,
+          "error": "duplicate task id: a"
+        }
+      },
+      {
+        "input": [
+          {
+            "id": "a",
+            "goal": "goal a",
+            "createdAt": 1000,
+            "updatedAt": 1000,
+            "dependencies": [
+              "b"
+            ]
+          },
+          {
+            "id": "b",
+            "goal": "goal b",
+            "createdAt": 1000,
+            "updatedAt": 1000,
+            "dependencies": [
+              "a"
+            ]
+          }
+        ],
+        "result": {
+          "ok": false,
+          "error": "plan has a dependency cycle: a -> b -> a"
+        }
+      }
+    ],
+    "validateRunRecord": [
+      {
+        "input": {
+          "id": "r1",
+          "taskId": "t1",
+          "engine": "api",
+          "mode": "agent"
+        },
+        "result": {
+          "ok": true,
+          "value": {
+            "id": "r1",
+            "taskId": "t1",
+            "parentRunId": null,
+            "sessionId": null,
+            "cliSessionId": null,
+            "engineRunId": null,
+            "failureReason": null,
+            "engine": "api",
+            "mode": "agent",
+            "model": null,
+            "permissionProfile": "agent",
+            "status": "queued",
+            "workerIndex": null,
+            "worktree": null,
+            "contextSnapshotId": null,
+            "usage": null,
+            "startedAt": null,
+            "finishedAt": null,
+            "isolated": null,
+            "permissionNote": null,
+            "children": [],
+            "review": null
+          }
+        }
+      },
+      {
+        "input": {
+          "id": "r2",
+          "taskId": "t1",
+          "engine": "cli",
+          "mode": "plan",
+          "cliSessionId": "cs1",
+          "sessionId": "s1"
+        },
+        "result": {
+          "ok": true,
+          "value": {
+            "id": "r2",
+            "taskId": "t1",
+            "parentRunId": null,
+            "sessionId": "s1",
+            "cliSessionId": "cs1",
+            "engineRunId": null,
+            "failureReason": null,
+            "engine": "cli",
+            "mode": "plan",
+            "model": null,
+            "permissionProfile": "agent",
+            "status": "queued",
+            "workerIndex": null,
+            "worktree": null,
+            "contextSnapshotId": null,
+            "usage": null,
+            "startedAt": null,
+            "finishedAt": null,
+            "isolated": null,
+            "permissionNote": null,
+            "children": [],
+            "review": null
+          }
+        }
+      },
+      {
+        "input": {
+          "id": "r3",
+          "taskId": "t1",
+          "engine": "warp"
+        },
+        "result": {
+          "ok": false,
+          "error": "unknown engine: warp"
+        }
+      },
+      {
+        "input": {
+          "id": "r4",
+          "taskId": "not valid!"
+        },
+        "result": {
+          "ok": false,
+          "error": "run record requires a valid taskId"
+        }
+      },
+      {
+        "input": {
+          "id": "r5",
+          "taskId": "t1",
+          "children": [
+            {
+              "index": 0,
+              "kind": "worker",
+              "title": "W",
+              "status": "done",
+              "changedFiles": 2,
+              "usageTokens": 40,
+              "error": null
+            }
+          ],
+          "isolated": false,
+          "permissionNote": "SHARED root",
+          "review": {
+            "workers": [
+              {
+                "index": 0,
+                "title": "W",
+                "ok": true,
+                "changedFiles": 2
+              }
+            ]
+          }
+        },
+        "result": {
+          "ok": true,
+          "value": {
+            "id": "r5",
+            "taskId": "t1",
+            "parentRunId": null,
+            "sessionId": null,
+            "cliSessionId": null,
+            "engineRunId": null,
+            "failureReason": null,
+            "engine": "api",
+            "mode": "agent",
+            "model": null,
+            "permissionProfile": "agent",
+            "status": "queued",
+            "workerIndex": null,
+            "worktree": null,
+            "contextSnapshotId": null,
+            "usage": null,
+            "startedAt": null,
+            "finishedAt": null,
+            "isolated": false,
+            "permissionNote": "SHARED root",
+            "children": [
+              {
+                "index": 0,
+                "kind": "worker",
+                "title": "W",
+                "status": "done",
+                "startedAt": null,
+                "finishedAt": null,
+                "changedFiles": 2,
+                "usageTokens": 40,
+                "error": null,
+                "worktree": null
+              }
+            ],
+            "review": {
+              "workers": [
+                {
+                  "index": 0,
+                  "title": "W",
+                  "ok": true,
+                  "changedFiles": 2
+                }
+              ]
+            }
+          }
+        }
+      }
+    ],
+    "readyBlocked": {
+      "input": [
+        {
+          "id": "a",
+          "goal": "goal a",
+          "createdAt": 1000,
+          "updatedAt": 1000,
+          "status": "ready"
+        },
+        {
+          "id": "b",
+          "goal": "goal b",
+          "createdAt": 1000,
+          "updatedAt": 1000,
+          "status": "ready",
+          "dependencies": [
+            "a"
+          ]
+        },
+        {
+          "id": "c",
+          "goal": "goal c",
+          "createdAt": 1000,
+          "updatedAt": 1000,
+          "status": "done"
+        },
+        {
+          "id": "d",
+          "goal": "goal d",
+          "createdAt": 1000,
+          "updatedAt": 1000,
+          "status": "ready",
+          "dependencies": [
+            "c"
+          ]
+        },
+        {
+          "id": "e",
+          "goal": "goal e",
+          "createdAt": 1000,
+          "updatedAt": 1000,
+          "status": "ready",
+          "dependencies": [
+            "x"
+          ]
+        },
+        {
+          "id": "f",
+          "goal": "goal f",
+          "createdAt": 1000,
+          "updatedAt": 1000,
+          "status": "ready",
+          "dependencies": [
+            "g"
+          ]
+        },
+        {
+          "id": "g",
+          "goal": "goal g",
+          "createdAt": 1000,
+          "updatedAt": 1000,
+          "status": "failed"
+        }
+      ],
+      "ready": [
+        "a",
+        "d",
+        "g"
+      ],
+      "blocked": [
+        "f"
+      ]
+    },
+    "correlate": {
+      "input": {
+        "type": "evt",
+        "extra": 1
+      },
+      "expected": {
+        "type": "evt",
+        "extra": 1,
+        "taskId": "t1",
+        "runId": "r1",
+        "sessionId": "s1",
+        "source": "scheduler",
+        "ts": 1797347414054,
+        "eventId": "evt-mxou8sh2-8f26b2"
+      }
+    }
+  },
+  "capabilities": {
+    "list": [
+      {
+        "id": "agent.run",
+        "label": "Run agent task",
+        "engine": "api",
+        "tier": "supervised",
+        "destination": "selected provider",
+        "note": "App-owned loop: context → staged edits → approvals → verify."
+      },
+      {
+        "id": "agent.plan",
+        "label": "Plan (read-only)",
+        "engine": "api",
+        "tier": "read",
+        "destination": "selected provider",
+        "note": "Plan mode: read/list/search/grep only, enforced at every layer."
+      },
+      {
+        "id": "agent.swarm",
+        "label": "Swarm workers",
+        "engine": "api",
+        "tier": "unattended",
+        "destination": "selected provider",
+        "note": "Parallel YOLO workers; worktree isolation when available, shared-root disclosed otherwise. Manual merge."
+      },
+      {
+        "id": "agent.orchestrator",
+        "label": "Orchestrator stages",
+        "engine": "api",
+        "tier": "supervised",
+        "destination": "selected provider",
+        "note": "Sequential Agent-mode stages; a failed stage stops the pipeline."
+      },
+      {
+        "id": "context.inspect",
+        "label": "Inspect next context",
+        "engine": "api",
+        "tier": "read",
+        "destination": "local only",
+        "note": "Shows exactly what the next run sends, incl. withheld files."
+      },
+      {
+        "id": "memory.manage",
+        "label": "Manage memory",
+        "engine": "api",
+        "tier": "read",
+        "destination": "local only",
+        "note": "Project/user memory CRUD; agent suggestions need human approval."
+      },
+      {
+        "id": "git.review",
+        "label": "Git status & diff",
+        "engine": "api",
+        "tier": "read",
+        "destination": "local only",
+        "note": "Tri-state: unavailable git is disclosed, never read as clean."
+      },
+      {
+        "id": "tests.run",
+        "label": "Run tests/diagnostics",
+        "engine": "api",
+        "tier": "supervised",
+        "destination": "local shell (approved)",
+        "note": "Discovered test command, approval-gated like bash in Agent mode."
+      },
+      {
+        "id": "cli.run",
+        "label": "Headless CLI run",
+        "engine": "cli",
+        "tier": "cli-yolo",
+        "destination": "Command Code API via CLI",
+        "note": "Real cmdc NDJSON. Headless writes/shell require --yolo — not per-edit approval parity. Session resume/fork supported."
+      },
+      {
+        "id": "cli.plan",
+        "label": "CLI plan run",
+        "engine": "cli",
+        "tier": "read",
+        "destination": "Command Code API via CLI",
+        "note": "Prefer for read-only planning through the CLI (--plan flags)."
+      },
+      {
+        "id": "cli.status",
+        "label": "CLI status/models",
+        "engine": "cli",
+        "tier": "read",
+        "destination": "local only",
+        "note": "Allowlisted read-only subcommands (status/info/whoami/… + --json)."
+      },
+      {
+        "id": "cli.mcp",
+        "label": "MCP via CLI",
+        "engine": "cli",
+        "tier": "cli-yolo",
+        "destination": "configured MCP servers",
+        "note": "The CLI (cmdc) speaks MCP natively; the API engine refuses mcp: tools (deny-by-default registry)."
+      },
+      {
+        "id": "cli.skills",
+        "label": "Skills via CLI",
+        "engine": "cli",
+        "tier": "cli-yolo",
+        "destination": "local CLI state",
+        "note": "Mutations go through explicit CLI (cmdc) skills commands, never silent UI installs."
+      },
+      {
+        "id": "usage.summary",
+        "label": "Usage summary",
+        "engine": "api",
+        "tier": "read",
+        "destination": "local only",
+        "note": "Leaf-only usage totals with provenance and budget pause decision."
+      },
+      {
+        "id": "audit.inspect",
+        "label": "Audit inspection",
+        "engine": "api",
+        "tier": "read",
+        "destination": "local only",
+        "note": "Bounded recent cockpit actions/outcomes; never carries prompt bodies, tool output or secrets."
+      },
+      {
+        "id": "workflow.task",
+        "label": "Create task record",
+        "engine": "api",
+        "tier": "supervised",
+        "destination": "local store",
+        "note": "Durable task record only — no model call, no execution."
+      },
+      {
+        "id": "workflow.dispatch",
+        "label": "Dispatch queued tasks",
+        "engine": "api",
+        "tier": "supervised",
+        "destination": "selected provider",
+        "note": "Serial supervised API dispatch (Plan/Agent only). Approvals and staged edits still apply per run."
+      },
+      {
+        "id": "cli.goal-loop",
+        "label": "CLI /goal and /loop workflows",
+        "engine": "unavailable",
+        "tier": "read",
+        "destination": "—",
+        "note": "Interactive CLI workflows; not verified as headless actions. Needs ACP/PTY verification before exposure."
+      },
+      {
+        "id": "cli.tty-slash",
+        "label": "Interactive slash commands",
+        "engine": "unavailable",
+        "tier": "read",
+        "destination": "—",
+        "note": "TTY-only surface. No PTY is shipped until Windows lifecycle + security are tested."
+      }
+    ],
+    "drift": [
+      {
+        "probe": {
+          "version": "0.44.0",
+          "outputFormats": [
+            "json"
+          ]
+        },
+        "expected": {
+          "ok": true,
+          "warnings": []
+        }
+      },
+      {
+        "probe": {
+          "version": "0.99.0",
+          "outputFormats": [
+            "json"
+          ]
+        },
+        "expected": {
+          "ok": false,
+          "warnings": [
+            "CLI version 0.99.0 differs from the verified 0.44.x baseline — re-verify headless flags/events"
+          ]
+        }
+      },
+      {
+        "probe": {
+          "version": "0.44.0",
+          "outputFormats": [
+            "yaml"
+          ]
+        },
+        "expected": {
+          "ok": false,
+          "warnings": [
+            "unverified CLI output format: yaml"
+          ]
+        }
+      },
+      {
+        "probe": null,
+        "expected": {
+          "ok": false,
+          "warnings": [
+            "no CLI probe supplied — capability drift cannot be assessed"
+          ]
+        }
+      }
+    ]
+  },
+  "workflows": {
+    "list": [
+      {
+        "id": "context.inspect",
+        "runnable": true,
+        "engine": "api",
+        "tier": "read",
+        "mutates": false,
+        "capability": "context.inspect"
+      },
+      {
+        "id": "memory.search",
+        "runnable": true,
+        "engine": "api",
+        "tier": "read",
+        "mutates": false,
+        "capability": "memory.manage"
+      },
+      {
+        "id": "git.review",
+        "runnable": true,
+        "engine": "api",
+        "tier": "read",
+        "mutates": false,
+        "capability": "git.review"
+      },
+      {
+        "id": "usage.summary",
+        "runnable": true,
+        "engine": "api",
+        "tier": "read",
+        "mutates": false,
+        "capability": "usage.summary"
+      },
+      {
+        "id": "audit.recent",
+        "runnable": true,
+        "engine": "api",
+        "tier": "read",
+        "mutates": false,
+        "capability": "audit.inspect"
+      },
+      {
+        "id": "task.create",
+        "runnable": true,
+        "engine": "api",
+        "tier": "supervised",
+        "mutates": true,
+        "capability": "workflow.task"
+      },
+      {
+        "id": "task.dispatch",
+        "runnable": true,
+        "engine": "api",
+        "tier": "supervised",
+        "mutates": true,
+        "capability": "workflow.dispatch"
+      }
+    ],
+    "validate": [
+      {
+        "id": "task.create",
+        "inputs": {
+          "goal": "g"
+        },
+        "result": {
+          "ok": true,
+          "value": {
+            "goal": "g"
+          }
+        }
+      },
+      {
+        "id": "task.create",
+        "inputs": {},
+        "result": {
+          "ok": false,
+          "error": "workflow task.create: input \"goal\" is required"
+        }
+      },
+      {
+        "id": "task.create",
+        "inputs": {
+          "goal": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+        },
+        "result": {
+          "ok": false,
+          "error": "workflow task.create: input \"goal\" exceeds 8000 chars"
+        }
+      },
+      {
+        "id": "task.dispatch",
+        "inputs": {
+          "taskIds": [
+            "a"
+          ],
+          "mode": "plan"
+        },
+        "result": {
+          "ok": true,
+          "value": {
+            "taskIds": [
+              "a"
+            ],
+            "mode": "plan"
+          }
+        }
+      },
+      {
+        "id": "task.dispatch",
+        "inputs": {
+          "taskIds": [
+            "a"
+          ],
+          "mode": "swarm"
+        },
+        "result": {
+          "ok": true,
+          "value": {
+            "taskIds": [
+              "a"
+            ],
+            "mode": "swarm"
+          }
+        }
+      },
+      {
+        "id": "task.dispatch",
+        "inputs": {
+          "taskIds": [
+            "a"
+          ],
+          "mode": "yolo"
+        },
+        "result": {
+          "ok": false,
+          "error": "workflow task.dispatch: input \"mode\" must be one of plan, agent, swarm, orchestrator"
+        }
+      },
+      {
+        "id": "task.dispatch",
+        "inputs": {
+          "taskIds": "a"
+        },
+        "result": {
+          "ok": false,
+          "error": "workflow task.dispatch: input \"taskIds\" must be an array"
+        }
+      },
+      {
+        "id": "memory.search",
+        "inputs": {
+          "q": "x",
+          "limit": 3
+        },
+        "result": {
+          "ok": true,
+          "value": {
+            "q": "x",
+            "limit": 3
+          }
+        }
+      },
+      {
+        "id": "memory.search",
+        "inputs": {
+          "limit": 3
+        },
+        "result": {
+          "ok": false,
+          "error": "workflow memory.search: input \"q\" is required"
+        }
+      }
+    ]
+  },
+  "memoryIndex": {
+    "now": 1700000000000,
+    "queries": [
+      "windows-latest artifacts",
+      "small focused commits",
+      "parser frames",
+      "zzzz nothing"
+    ],
+    "items": [
+      {
+        "id": "m1",
+        "text": "The CI runs on windows-latest and uploads artifacts",
+        "scope": "project",
+        "type": "fact",
+        "tags": [
+          "ci"
+        ],
+        "createdAt": 1699982000000,
+        "updatedAt": 1699982000000,
+        "confidence": 0.5,
+        "feedback": {
+          "up": 0,
+          "down": 0
+        }
+      },
+      {
+        "id": "m2",
+        "text": "Prefer small focused commits",
+        "scope": "project",
+        "type": "preference",
+        "tags": [],
+        "createdAt": 1700000000000,
+        "updatedAt": 1700000000000,
+        "confidence": 0.5,
+        "feedback": {
+          "up": 1,
+          "down": 0
+        }
+      },
+      {
+        "id": "m3",
+        "text": "The parser handles NDJSON frames",
+        "scope": "project",
+        "type": "fact",
+        "tags": [],
+        "createdAt": 1700000000000,
+        "updatedAt": 1700000000000,
+        "confidence": 0.9,
+        "feedback": {
+          "up": 0,
+          "down": 0
+        }
+      },
+      {
+        "id": "m4",
+        "text": "Superseded build command is npm run build",
+        "scope": "project",
+        "type": "convention",
+        "tags": [],
+        "createdAt": 1700000000000,
+        "updatedAt": 1700000000000,
+        "supersededBy": "m5",
+        "confidence": 0.5,
+        "feedback": {
+          "up": 0,
+          "down": 0
+        }
+      }
+    ],
+    "scoreCorpus": [
+      {
+        "query": "windows-latest artifacts",
+        "expected": [
+          {
+            "id": "m1",
+            "text": "The CI runs on windows-latest and uploads artifacts",
+            "scope": "project",
+            "type": "fact",
+            "tags": [
+              "ci"
+            ],
+            "createdAt": 1699982000000,
+            "updatedAt": 1699982000000,
+            "confidence": 0.5,
+            "feedback": {
+              "up": 0,
+              "down": 0
+            },
+            "score": 2.3625,
+            "reason": {
+              "bm25": 2.5036,
+              "recency": 0.9351,
+              "typeWeight": 1,
+              "scopeWeight": 1,
+              "feedbackBias": 1,
+              "matchedTerms": [
+                "windows",
+                "latest",
+                "artifacts"
+              ]
+            }
+          }
+        ]
+      },
+      {
+        "query": "small focused commits",
+        "expected": [
+          {
+            "id": "m2",
+            "text": "Prefer small focused commits",
+            "scope": "project",
+            "type": "preference",
+            "tags": [],
+            "createdAt": 1700000000000,
+            "updatedAt": 1700000000000,
+            "confidence": 0.5,
+            "feedback": {
+              "up": 1,
+              "down": 0
+            },
+            "score": 3.4479,
+            "reason": {
+              "bm25": 3.3319,
+              "recency": 1,
+              "typeWeight": 1.05,
+              "scopeWeight": 1,
+              "feedbackBias": 1.05,
+              "matchedTerms": [
+                "small",
+                "focused",
+                "commits"
+              ]
+            }
+          }
+        ]
+      },
+      {
+        "query": "parser frames",
+        "expected": [
+          {
+            "id": "m3",
+            "text": "The parser handles NDJSON frames",
+            "scope": "project",
+            "type": "fact",
+            "tags": [],
+            "createdAt": 1700000000000,
+            "updatedAt": 1700000000000,
+            "confidence": 0.9,
+            "feedback": {
+              "up": 0,
+              "down": 0
+            },
+            "score": 2.1022,
+            "reason": {
+              "bm25": 2.0834,
+              "recency": 1,
+              "typeWeight": 1,
+              "scopeWeight": 1,
+              "feedbackBias": 1,
+              "matchedTerms": [
+                "parser",
+                "frames"
+              ]
+            }
+          }
+        ]
+      },
+      {
+        "query": "zzzz nothing",
+        "expected": []
+      }
+    ],
+    "retrieve": [
+      {
+        "query": "windows-latest artifacts",
+        "expected": {
+          "items": [
+            {
+              "id": "m1",
+              "text": "The CI runs on windows-latest and uploads artifacts",
+              "scope": "project",
+              "type": "fact",
+              "tags": [
+                "ci"
+              ],
+              "createdAt": 1699982000000,
+              "updatedAt": 1797347414054,
+              "confidence": 0.5,
+              "feedback": {
+                "up": 0,
+                "down": 0
+              },
+              "score": 2.3658,
+              "reason": {
+                "bm25": 2.5036,
+                "recency": 1,
+                "typeWeight": 1,
+                "scopeWeight": 1,
+                "feedbackBias": 1,
+                "matchedTerms": [
+                  "windows",
+                  "latest",
+                  "artifacts"
+                ]
+              }
+            }
+          ],
+          "abstained": false,
+          "bestScore": 2.3658,
+          "minScore": 0,
+          "latencyMs": 0.037,
+          "path": "scan"
+        }
+      },
+      {
+        "query": "small focused commits",
+        "expected": {
+          "items": [
+            {
+              "id": "m2",
+              "text": "Prefer small focused commits",
+              "scope": "project",
+              "type": "preference",
+              "tags": [],
+              "createdAt": 1700000000000,
+              "updatedAt": 1797347414054,
+              "confidence": 0.5,
+              "feedback": {
+                "up": 1,
+                "down": 0
+              },
+              "score": 3.4479,
+              "reason": {
+                "bm25": 3.3319,
+                "recency": 1,
+                "typeWeight": 1.05,
+                "scopeWeight": 1,
+                "feedbackBias": 1.05,
+                "matchedTerms": [
+                  "small",
+                  "focused",
+                  "commits"
+                ]
+              }
+            }
+          ],
+          "abstained": false,
+          "bestScore": 3.4479,
+          "minScore": 0,
+          "latencyMs": 0.018,
+          "path": "scan"
+        }
+      },
+      {
+        "query": "parser frames",
+        "expected": {
+          "items": [
+            {
+              "id": "m3",
+              "text": "The parser handles NDJSON frames",
+              "scope": "project",
+              "type": "fact",
+              "tags": [],
+              "createdAt": 1700000000000,
+              "updatedAt": 1797347414054,
+              "confidence": 0.9,
+              "feedback": {
+                "up": 0,
+                "down": 0
+              },
+              "score": 2.1022,
+              "reason": {
+                "bm25": 2.0834,
+                "recency": 1,
+                "typeWeight": 1,
+                "scopeWeight": 1,
+                "feedbackBias": 1,
+                "matchedTerms": [
+                  "parser",
+                  "frames"
+                ]
+              }
+            }
+          ],
+          "abstained": false,
+          "bestScore": 2.1022,
+          "minScore": 0,
+          "latencyMs": 0.011,
+          "path": "scan"
+        }
+      },
+      {
+        "query": "zzzz nothing",
+        "expected": {
+          "items": [],
+          "abstained": true,
+          "bestScore": 0,
+          "minScore": 0,
+          "latencyMs": 0.007,
+          "path": "scan"
+        }
+      }
+    ],
+    "retrieveNow": 1797347414054,
+    "retrieveBounded": {
+      "query": "windows-latest artifacts",
+      "expected": {
+        "items": [
+          {
+            "id": "m1",
+            "text": "The CI runs on windows-latest and uploads artifacts",
+            "scope": "project",
+            "type": "fact",
+            "tags": [
+              "ci"
+            ],
+            "createdAt": 1699982000000,
+            "updatedAt": 1797347414054,
+            "confidence": 0.5,
+            "feedback": {
+              "up": 0,
+              "down": 0
+            },
+            "score": 2.3658,
+            "reason": {
+              "bm25": 2.5036,
+              "recency": 1,
+              "typeWeight": 1,
+              "scopeWeight": 1,
+              "feedbackBias": 1,
+              "matchedTerms": [
+                "windows",
+                "latest",
+                "artifacts"
+              ]
+            }
+          }
+        ],
+        "abstained": false,
+        "bestScore": 2.3658,
+        "minScore": 0,
+        "latencyMs": 0.012,
+        "path": "scan"
+      }
+    },
+    "scoped": {
+      "query": "small focused commits",
+      "scope": "project",
+      "expected": [
+        {
+          "id": "m2",
+          "text": "Prefer small focused commits",
+          "scope": "project",
+          "type": "preference",
+          "tags": [],
+          "createdAt": 1700000000000,
+          "updatedAt": 1700000000000,
+          "confidence": 0.5,
+          "feedback": {
+            "up": 1,
+            "down": 0
+          },
+          "score": 3.9576,
+          "reason": {
+            "bm25": 3.3319,
+            "recency": 1,
+            "typeWeight": 1.05,
+            "scopeWeight": 1.15,
+            "feedbackBias": 1.05,
+            "matchedTerms": [
+              "small",
+              "focused",
+              "commits"
+            ]
+          }
+        }
+      ]
+    },
+    "indexed": {
+      "query": "windows-latest artifacts",
+      "expected": [
+        {
+          "id": "m1",
+          "text": "The CI runs on windows-latest and uploads artifacts",
+          "scope": "project",
+          "type": "fact",
+          "tags": [
+            "ci"
+          ],
+          "createdAt": 1699982000000,
+          "updatedAt": 1699982000000,
+          "confidence": 0.5,
+          "feedback": {
+            "up": 0,
+            "down": 0
+          },
+          "score": 2.3625,
+          "reason": {
+            "bm25": 2.5036,
+            "recency": 0.9351,
+            "typeWeight": 1,
+            "scopeWeight": 1,
+            "feedbackBias": 1,
+            "matchedTerms": [
+              "windows",
+              "latest",
+              "artifacts"
+            ]
+          }
+        }
+      ]
+    }
+  },
+  "contextSnapshot": {
+    "root": "C:/ws/demo",
+    "redactInspect": {
+      "budgetTokens": 32000,
+      "estimatedTokens": 1234,
+      "overBudget": false,
+      "sections": [
+        {
+          "kind": "instruction",
+          "title": "AGENTS.md",
+          "tokens": 40,
+          "bytes": 160,
+          "itemsCount": 0
+        },
+        {
+          "kind": "git",
+          "title": "Git state",
+          "tokens": 12,
+          "bytes": 48,
+          "itemsCount": 0
+        },
+        {
+          "kind": "open-file",
+          "title": "src/secret-app.js",
+          "tokens": 300,
+          "bytes": 1200,
+          "itemsCount": 0
+        },
+        {
+          "kind": "memory",
+          "title": "Memory (2 items)",
+          "tokens": 60,
+          "bytes": 240,
+          "itemsCount": 2
+        }
+      ],
+      "excluded": [
+        {
+          "path": ".env",
+          "reason": "sensitive file (possible secret)"
+        }
+      ],
+      "truncated": [
+        "big.js (open file)"
+      ],
+      "instructions": [
+        "AGENTS.md"
+      ],
+      "memoryItems": [
+        {
+          "id": "m-1",
+          "scope": "project",
+          "score": 9
+        },
+        {
+          "id": "m-2",
+          "scope": "user",
+          "score": 4
+        }
+      ],
+      "history": {
+        "messages": 8,
+        "dropped": 3,
+        "summaryIncluded": true
+      }
+    }
+  },
+  "secrets": {
+    "secretRe": [
+      {
+        "s": "api_key = abcdef123456",
+        "matches": true
+      },
+      {
+        "s": "the token is here",
+        "matches": true
+      },
+      {
+        "s": "hello world",
+        "matches": false
+      },
+      {
+        "s": "sk-abcdefghijklmnopqrstuvwx",
+        "matches": true
+      },
+      {
+        "s": "AIzaSyA1234567890abcdefghijklmnop",
+        "matches": false
+      },
+      {
+        "s": "ghp_abcdefghijklmnopqrstuvwxyz0123",
+        "matches": true
+      },
+      {
+        "s": "password=something",
+        "matches": true
+      },
+      {
+        "s": "Bearer abcdefghijklmnop",
+        "matches": true
+      },
+      {
+        "s": "123456789:AAHfakeTokenValueForTesting12345",
+        "matches": true
+      },
+      {
+        "s": "xoxb-1234567890-abcdef",
+        "matches": true
+      },
+      {
+        "s": "abcdef0123456789abcdef0123456789abcdef01",
+        "matches": false
+      }
+    ],
+    "scrub": [
+      {
+        "s": "api_key = abcdef123456",
+        "scrubbed": "api_key = abcdef123456"
+      },
+      {
+        "s": "the token is here",
+        "scrubbed": "the token is here"
+      },
+      {
+        "s": "hello world",
+        "scrubbed": "hello world"
+      },
+      {
+        "s": "sk-abcdefghijklmnopqrstuvwx",
+        "scrubbed": "[redacted]"
+      },
+      {
+        "s": "AIzaSyA1234567890abcdefghijklmnop",
+        "scrubbed": "[redacted]"
+      },
+      {
+        "s": "ghp_abcdefghijklmnopqrstuvwxyz0123",
+        "scrubbed": "[redacted]"
+      },
+      {
+        "s": "password=something",
+        "scrubbed": "password=something"
+      },
+      {
+        "s": "Bearer abcdefghijklmnop",
+        "scrubbed": "[redacted]"
+      },
+      {
+        "s": "123456789:AAHfakeTokenValueForTesting12345",
+        "scrubbed": "[redacted]"
+      },
+      {
+        "s": "xoxb-1234567890-abcdef",
+        "scrubbed": "[redacted]"
+      },
+      {
+        "s": "abcdef0123456789abcdef0123456789abcdef01",
+        "scrubbed": "[redacted]"
+      }
+    ]
+  }
+}

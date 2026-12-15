@@ -1,0 +1,11 @@
+[package]
+name = "cmdc-core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Core logic for Command Code Desktop: tasks, usage ledger, memory, retrieval, context, workspace and stores"
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+regex.workspace = true
