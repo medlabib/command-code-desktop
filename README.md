@@ -16,7 +16,7 @@
   <img alt="TypeScript" src="https://img.shields.io/badge/TypeScript-3178C6?logo=typescript&logoColor=white" />
   <img alt="React" src="https://img.shields.io/badge/React-20232A?logo=react&logoColor=61DAFB" />
   <img alt="Electron" src="https://img.shields.io/badge/Electron-47848F?logo=electron&logoColor=white" />
-  <img alt="362 specs · 361 passing · 1 skipped" src="https://img.shields.io/badge/tests-361%20passing-brightgreen" />
+  <img alt="364 specs · 363 passing · 1 skipped" src="https://img.shields.io/badge/tests-363%20passing-brightgreen" />
   <img alt="Application line coverage 99.5 percent" src="https://img.shields.io/badge/coverage-99.5%25-brightgreen" />
   <img alt="CI" src="https://github.com/command-code/command-code-desktop/actions/workflows/ci.yml/badge.svg" />
   <img alt="Windows release" src="https://github.com/command-code/command-code-desktop/actions/workflows/release.yml/badge.svg" />
@@ -277,7 +277,7 @@ own bridge.
 | `server/usage.js` | Cockpit Phase A normalized usage ledger (leaf-only sums, explicit provenance, no invented pricing) |
 | `server/tasks.js` | Cockpit Phase A task/run contracts, DAG validation, ready/blocked sets, event correlation |
 | `server/capabilities.js` | Cockpit Phase A honest capability registry (engine/tier/destination) + CLI drift guard |
-| `server/task-store.js` | Cockpit Phase B durable v1 task/run store (capped reads, atomic/coalesced writes, orphan recovery) |
+| `server/task-store.js` | Cockpit Phase B durable v1 task/run store (capped reads, atomic/coalesced writes, orphan recovery) + Phase C per-worker/stage children, isolation disclosure and review snapshot on runs |
 | `server/scheduler.js` | Cockpit Phase B serial-first scheduler core (dependency gates, idempotent attempts, cascade cancel, retry) + serial supervised API dispatch |
 | `server/context-snapshot.js` | Cockpit Phase D immutable, redacted context snapshots (section provenance, memory ids/scores, history range; secrets and absolute paths stripped) + usage ledger aggregation |
 | `server/working-memory.js` | Cockpit Phase E bounded per-run working set: invalidation, minimized handoff packages, lexical retrieval with explainable scores + measured latency, restart hydration |

@@ -472,11 +472,13 @@ function createServer(opts = {}) {
           finish(text);
         } else if (mode === 'swarm') {
           const modelMeta = body.modelMeta || (model ? await modelMetaFor(model, !!body.preferResponses) : null);
-          const r = await swarm.runSwarm({ runId, sessionId, root, model: model || DEFAULT_MODEL, modelMeta, goal: prompt, emit, signal: controller.signal, concurrency: body.concurrency || 3, maxTurns: body.maxTurns || 20, onTimeline });
+          const runSwarm = (internal && internal.runSwarm) || opts.runSwarm || swarm.runSwarm;
+          const r = await runSwarm({ runId, sessionId, root, model: model || DEFAULT_MODEL, modelMeta, goal: prompt, emit, signal: controller.signal, concurrency: body.concurrency || 3, maxTurns: body.maxTurns || 20, onTimeline });
           finish('Swarm finished (' + (r.tasks || 0) + ' workers).');
         } else if (mode === 'orchestrator') {
           const modelMeta = body.modelMeta || (model ? await modelMetaFor(model, !!body.preferResponses) : null);
-          const r = await swarm.runOrchestrator({ runId, sessionId, root, model: model || DEFAULT_MODEL, modelMeta, goal: prompt, emit, signal: controller.signal, maxTurns: body.maxTurns || 20, useWorktree: !!body.worktree, onTimeline });
+          const runOrchestrator = (internal && internal.runOrchestrator) || opts.runOrchestrator || swarm.runOrchestrator;
+          const r = await runOrchestrator({ runId, sessionId, root, model: model || DEFAULT_MODEL, modelMeta, goal: prompt, emit, signal: controller.signal, maxTurns: body.maxTurns || 20, useWorktree: !!body.worktree, onTimeline });
           finish('Orchestrator finished (' + (r.stages || 0) + ' stages).');
         } else {
           const modelMeta = body.modelMeta || (model ? await modelMetaFor(model, !!body.preferResponses) : null);
@@ -493,6 +495,87 @@ function createServer(opts = {}) {
     return { runId };
   }
 
+  /* Phase C: correlate Swarm/Orchestrator child events (workers/stages) to
+   * the durable run record. Each child carries its own status, timing,
+   * changed-file count, worktree branch and error; the review snapshot is
+   * stored separately for manual merge/review. */
+  function updateScheduledChildren(taskRunId, evt) {
+    const run = taskStore.getRun(taskRunId);
+    if (!run) return false;
+    const children = Array.isArray(run.children) ? run.children.map((c) => ({ ...c })) : [];
+    const idx = Number.isFinite(Number(evt.index)) ? Math.floor(Number(evt.index)) : 0;
+    const ensure = (kind) => {
+      let c = children.find((x) => x.index === idx && x.kind === kind);
+      if (!c) {
+        c = { index: idx, kind, title: '', status: 'pending', startedAt: null, finishedAt: null, changedFiles: 0, error: null, worktree: null };
+        children.push(c);
+      }
+      return c;
+    };
+    if (evt.type === 'swarm-plan' || evt.type === 'orch-plan') {
+      const kind = evt.type === 'swarm-plan' ? 'worker' : 'stage';
+      const list = evt.type === 'swarm-plan' ? (evt.tasks || []) : (evt.stages || []);
+      const fresh = list.slice(0, 32).map((t, i) => ({
+        index: Number.isFinite(Number(t && t.index)) ? Math.floor(Number(t.index)) : i,
+        kind,
+        title: String(t && t.title || '').slice(0, 200),
+        status: 'pending', startedAt: null, finishedAt: null, changedFiles: 0, error: null, worktree: null,
+      }));
+      taskStore.updateRun(taskRunId, { children: fresh, permissionNote: evt.permissionNote || run.permissionNote || null });
+      return true;
+    }
+    if (evt.type === 'swarm-start') {
+      taskStore.updateRun(taskRunId, { isolated: !!evt.isolated, permissionNote: evt.permissionNote || null });
+      return true;
+    }
+    if (evt.type === 'swarm-worktree-error' || evt.type === 'orch-worktree-error') {
+      const c = ensure(evt.type === 'swarm-worktree-error' ? 'worker' : 'stage');
+      c.error = String(evt.error || 'worktree error').slice(0, 300);
+      taskStore.updateRun(taskRunId, { children });
+      return true;
+    }
+    if (evt.type === 'swarm-task-start' || evt.type === 'orch-stage-start') {
+      const c = ensure(evt.type === 'swarm-task-start' ? 'worker' : 'stage');
+      c.status = 'running';
+      c.startedAt = c.startedAt || Date.now();
+      if (!c.title) c.title = String(evt.title || '').slice(0, 200);
+      if (evt.worktree && typeof evt.worktree === 'object' && evt.worktree.branch) c.worktree = { branch: String(evt.worktree.branch).slice(0, 200) };
+      taskStore.updateRun(taskRunId, { children });
+      return true;
+    }
+    if (evt.type === 'swarm-task-done' || evt.type === 'orch-stage-done') {
+      const c = ensure(evt.type === 'swarm-task-done' ? 'worker' : 'stage');
+      c.status = evt.ok ? 'done' : (evt.cancelled ? 'cancelled' : 'failed');
+      c.finishedAt = Date.now();
+      if (evt.error) c.error = String(evt.error).slice(0, 300);
+      if (Array.isArray(evt.changedFiles)) c.changedFiles = evt.changedFiles.length;
+      taskStore.updateRun(taskRunId, { children });
+      return true;
+    }
+    if (evt.type === 'swarm-review' && evt.review && Array.isArray(evt.review.workers)) {
+      taskStore.updateRun(taskRunId, {
+        review: {
+          workers: evt.review.workers.slice(0, 32).map((w, i) => ({
+            index: Number.isFinite(Number(w && w.index)) ? Math.floor(Number(w.index)) : i,
+            title: String(w && w.title || '').slice(0, 200),
+            ok: !!(w && w.ok),
+            changedFiles: Array.isArray(w && w.changedFiles) ? w.changedFiles.length : (Number(w && w.changedFiles) || 0),
+          })),
+        },
+      });
+      return true;
+    }
+    return false;
+  }
+
+  function finalizeChildren(taskRunId, status) {
+    const r = taskStore.getRun(taskRunId);
+    if (!r || !Array.isArray(r.children) || !r.children.length) return [];
+    return r.children.map((c) => (['pending', 'running'].includes(c.status)
+      ? { ...c, status, finishedAt: c.finishedAt || Date.now(), error: status === 'failed' ? (c.error || 'run failed') : c.error }
+      : c));
+  }
+
   function handleScheduledRunEvent(engineRunId, evt) {
     const taskRunId = scheduledRuns.get(engineRunId);
     if (!taskRunId) return;
@@ -505,14 +588,24 @@ function createServer(opts = {}) {
       broadcast('agent-event', { type: 'task-updated', taskId: run.taskId, runId: taskRunId, engineRunId, status: 'running' });
       return;
     }
+    if (updateScheduledChildren(taskRunId, evt)) {
+      broadcast('agent-event', { type: 'task-updated', taskId: run.taskId, runId: taskRunId, engineRunId, status: taskStore.getRun(taskRunId)?.status });
+      return;
+    }
     if (evt.type === 'run-done') {
-      taskStore.setRunStatus(taskRunId, 'done', { engineRunId, sessionId: evt.sessionId, usage: evt.usage || null });
+      taskStore.setRunStatus(taskRunId, 'done', {
+        engineRunId, sessionId: evt.sessionId, usage: evt.usage || null,
+        children: finalizeChildren(taskRunId, 'done'), review: evt.review || null,
+      });
       if (task) taskStore.setTaskStatus(task.id, 'done');
     } else if (evt.type === 'run-error') {
-      taskStore.setRunStatus(taskRunId, 'failed', { engineRunId, failureReason: String(evt.error || 'run failed') });
+      taskStore.setRunStatus(taskRunId, 'failed', {
+        engineRunId, failureReason: String(evt.error || 'run failed'),
+        children: finalizeChildren(taskRunId, 'failed'), review: evt.review || null,
+      });
       if (task) taskStore.setTaskStatus(task.id, 'failed');
     } else if (evt.type === 'run-aborted') {
-      taskStore.setRunStatus(taskRunId, 'cancelled', { engineRunId });
+      taskStore.setRunStatus(taskRunId, 'cancelled', { engineRunId, children: finalizeChildren(taskRunId, 'cancelled') });
       if (task && task.status !== 'done') taskStore.setTaskStatus(task.id, 'cancelled');
     } else return;
 
@@ -534,8 +627,8 @@ function createServer(opts = {}) {
       });
       if (next.action !== 'dispatch') return;
       const { run, task } = next;
-      if (run.engine !== 'api' || !['plan', 'agent'].includes(run.mode)) {
-        const reason = 'Cockpit queue currently dispatches only the supervised API engine in Plan or Agent mode.';
+      if (run.engine !== 'api' || !['plan', 'agent', 'swarm', 'orchestrator'].includes(run.mode)) {
+        const reason = 'Cockpit queue dispatches the app-owned API engine in Plan, Agent, Swarm or Orchestrator mode (CLI/YOLO remain separate).';
         taskStore.setRunStatus(run.id, 'failed', { failureReason: reason });
         taskStore.setTaskStatus(task.id, 'failed');
         broadcast('agent-event', { type: 'task-updated', taskId: task.id, runId: run.id, status: 'failed', error: reason });
@@ -1477,7 +1570,7 @@ function createServer(opts = {}) {
       const engine = String(body.engine || 'api');
       const mode = String(body.mode || 'agent');
       if (!ids.length || ids.length > 64) return sendError(res, 400, 'taskIds must contain 1 to 64 task ids');
-      if (engine !== 'api' || !['plan', 'agent'].includes(mode)) return sendError(res, 400, 'Cockpit queue dispatch supports only the supervised API engine in Plan or Agent mode');
+      if (engine !== 'api' || !['plan', 'agent', 'swarm', 'orchestrator'].includes(mode)) return sendError(res, 400, 'Cockpit queue dispatch supports the app-owned API engine in Plan, Agent, Swarm or Orchestrator mode');
       try {
         const queued = [];
         for (const taskId of ids) {
@@ -1523,7 +1616,7 @@ function createServer(opts = {}) {
           const body = await readBody(req).catch(() => ({}));
           const engine = String(body.engine || 'api');
           const mode = String(body.mode || 'agent');
-          if (engine !== 'api' || !['plan', 'agent'].includes(mode)) return sendError(res, 400, 'Cockpit queue dispatch supports only the supervised API engine in Plan or Agent mode');
+          if (engine !== 'api' || !['plan', 'agent', 'swarm', 'orchestrator'].includes(mode)) return sendError(res, 400, 'Cockpit queue dispatch supports the app-owned API engine in Plan, Agent, Swarm or Orchestrator mode');
           const out = scheduler.queueTask(taskId, {
             idempotencyKey: body.idempotencyKey || null,
             engine, mode, model: body.model || null, permissionProfile: mode,
@@ -1553,7 +1646,7 @@ function createServer(opts = {}) {
           const body = await readBody(req).catch(() => ({}));
           const engine = String(body.engine || 'api');
           const mode = String(body.mode || 'agent');
-          if (engine !== 'api' || !['plan', 'agent'].includes(mode)) return sendError(res, 400, 'Cockpit queue dispatch supports only the supervised API engine in Plan or Agent mode');
+          if (engine !== 'api' || !['plan', 'agent', 'swarm', 'orchestrator'].includes(mode)) return sendError(res, 400, 'Cockpit queue dispatch supports the app-owned API engine in Plan, Agent, Swarm or Orchestrator mode');
           const out = scheduler.retryTask(taskId, { engine, mode, model: body.model || null, permissionProfile: mode });
           broadcast('agent-event', { type: 'task-updated', root: ROOT, taskId, runId: out.run.id, status: out.run.status });
           pumpTaskQueue();

@@ -128,6 +128,10 @@ export interface CockpitRun {
   usage?: { totalTokens?: number; inputTokens?: number; outputTokens?: number } | null;
   startedAt?: number | null;
   finishedAt?: number | null;
+  isolated?: boolean | null;
+  permissionNote?: string | null;
+  children?: { index: number; kind: 'worker' | 'stage'; title: string; status: string; changedFiles: number; error?: string | null }[];
+  review?: { workers?: { index: number; title: string; ok: boolean; changedFiles: number }[] } | null;
 }
 
 export interface MemoryItem {

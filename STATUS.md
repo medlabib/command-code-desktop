@@ -1,4 +1,4 @@
-# STATUS — Command Code Desktop (0.0.1-alpha)
+﻿# STATUS — Command Code Desktop (0.0.1-alpha)
 
 Living status record against `IMPLEMENTATION_GUIDE.md` phases. Updated 2026-12-13 (round 165).
 Related roadmap doc: `COCKPIT_PLAN.md` (proposed cockpit surface — task graph, per-agent context/usage observability; not yet implemented).
@@ -1247,7 +1247,7 @@ MCP registry ingestion bounded. Phase table counts remain test-pinned.
 
 | Guide item | State | Evidence |
 |---|---|---|
-| `npm test` with node:test | ✅ 362 tests | helpers 17, staging 11, sessions 8, agent 24, providers 14, tools 29, memory 3, mcp 6, telegram 11, swarm 7, filtering 9, auth 9, terminal 4, lifecycle 5, cli 13, public-fallback 92, electron-contract 15, electron-smoke 1, cockpit 39, integration 45 (+1 symlink skip) |
+| `npm test` with node:test | ✅ 364 tests | helpers 17, staging 11, sessions 8, agent 24, providers 14, tools 29, memory 3, mcp 6, telegram 11, swarm 7, filtering 9, auth 9, terminal 4, lifecycle 5, cli 13, public-fallback 92, electron-contract 15, electron-smoke 1, cockpit 41, integration 45 (+1 symlink skip) |
 | safeResolve + diff coverage | ✅ | `test/helpers.test.js` incl. traversal rejects |
 | Symlink canonical handling | ✅ code + test | `safeResolveReal`; symlink test skips where OS denies link creation |
 | Session persistence/migration | ✅ | v1→v2 migrate test; store rewritten as `{version:2}` verified live |
@@ -2640,3 +2640,35 @@ live provider call, publication, or visual review.
   capability honesty, audit redaction/persistence/list/clear, workflow API
   round-trip incl. audit entries, cockpit E2E + restart). Totals: **362
   tests, 361 passing, 1 skipped** (cockpit 39).
+## Cockpit Phase C — Swarm/Orchestrator correlation, per-worker cards and cancellation (2026-12-15)
+
+- **Run correlation:** the durable run record now carries `children`
+  (bounded to 32) for Swarm workers and Orchestrator stages — each child has
+  kind, title, status (`pending|running|done|failed|cancelled`), timestamps,
+  changed-file count, optional error and worktree branch — plus `isolated`
+  (whether every worker got a worktree), the `permissionNote` (shared-root
+  disclosure) and the `review` snapshot (`workers[]` with ok/changedFiles)
+  for manual merge/review. `tasks.validateRunRecord` validates these (closed
+  schema, bounded); `task-store.updateRun` applies partial updates.
+- **Server wiring:** `handleScheduledRunEvent` maps `swarm-plan`/`orch-plan`,
+  `swarm-start`, `swarm-task-start|done`, `orch-stage-start|done`, worktree
+  errors and `swarm-review` onto the correlated run; run terminal events
+  finalize any child still pending/running (`done` on success, `failed` on
+  run-error, `cancelled` on abort). Cockpit dispatch now accepts
+  `plan | agent | swarm | orchestrator` (API engine only; CLI/YOLO remain on
+  their separate surfaces) and the workflow palette's `task.dispatch`
+  accepts the same modes.
+- **Per-worker observability:** the Cockpit task card shows a chip per
+  worker/stage (kind, index, status, changed-file count, error tooltip) and
+  a shared-root warning when `isolated === false`. `opts.runSwarm` /
+  `opts.runOrchestrator` seams allow deterministic tests without a provider.
+- **Worktree lifecycle:** per-worker worktree branch is recorded on the
+  child; `isolated` is true only when every worker received one (existing
+  swarm semantics preserved); shared-root is disclosed, never hidden.
+- **Cancellation determinism:** cancelling a task with an active swarm or
+  orchestrator run aborts the engine run and finalizes the in-flight
+  worker/stage as `cancelled` while finished siblings keep `done`.
+- **Tests:** 2 new specs in `test/cockpit.test.js` (swarm workers correlated
+  with statuses/files/isolation/review; orchestrator stages correlated and
+  cancellation finalizing the running stage while keeping completed stages).
+  Totals: **364 tests, 363 passing, 1 skipped** (cockpit 41).
