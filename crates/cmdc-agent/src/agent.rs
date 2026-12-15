@@ -2,13 +2,16 @@
 //! execution (staged edits, approvals, shell) → usage accounting → terminal.
 
 use crate::provider::{ChatMessage, ChatRequest, Provider};
-use crate::tools::{execute_tool, summarize_tool, tool_defs, Approver, WRITE_TOOLS};
+use crate::tools::{execute_tool, summarize_tool, tool_defs, Approver, ToolOutcome, WRITE_TOOLS};
 use cmdc_core::context::build_context;
 use cmdc_core::jsutil::cap_str;
 use cmdc_core::sessions::Message;
+use cmdc_core::subagents;
 use serde_json::{json, Value};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
+
+const MAX_SUBAGENT_DEPTH: u32 = 10;
 
 #[derive(Debug, Clone)]
 pub enum AgentEvent {
@@ -63,6 +66,14 @@ pub struct AgentRun<'a> {
     pub run_id: &'a str,
     pub max_turns: u32,
     pub cancel: Arc<AtomicBool>,
+    /// Nesting depth for subagent runs (top-level = 0).
+    pub depth: u32,
+    /// Extra system instructions prepended for a custom subagent persona.
+    pub extra_system: Option<String>,
+    /// Tool allow-list for a subagent; None means all tools.
+    pub allowed_tools: Option<Vec<String>>,
+    /// Whether this run may invoke subagents (top-level only).
+    pub allow_subagents: bool,
 }
 
 fn num(v: Option<&Value>) -> f64 {
@@ -72,6 +83,188 @@ fn num(v: Option<&Value>) -> f64 {
 fn usage_json(prompt: f64, completion: f64, total: f64) -> Value {
     use cmdc_core::jsutil::njson;
     json!({ "prompt_tokens": njson(prompt), "completion_tokens": njson(completion), "total_tokens": njson(total) })
+}
+
+struct SubagentResult {
+    outcome: ToolOutcome,
+    usage: Option<Value>,
+}
+
+/// Execute the `invoke_subagent` tool: run a nested agent with a clean
+/// context and its own persona/tool allow-list, bubbling approvals through
+/// the parent's approver. Changes made by the subagent are returned and
+/// counted toward the parent run.
+fn run_subagent_tool(
+    provider: Arc<dyn Provider>,
+    run: &AgentRun<'_>,
+    args: &Value,
+    turns: u32,
+    approver: &mut dyn Approver,
+) -> SubagentResult {
+    let fail = |msg: String| SubagentResult {
+        outcome: ToolOutcome {
+            ok: false,
+            output: msg,
+            changed_files: vec![],
+        },
+        usage: None,
+    };
+    let sub_prompt = args
+        .get("prompt")
+        .and_then(|p| p.as_str())
+        .unwrap_or("")
+        .trim()
+        .to_string();
+    if sub_prompt.is_empty() {
+        return fail("Error: invoke_subagent requires a non-empty prompt".into());
+    }
+    if run.depth >= MAX_SUBAGENT_DEPTH {
+        return fail(format!(
+            "Error: maximum subagent depth ({}) reached",
+            MAX_SUBAGENT_DEPTH
+        ));
+    }
+    let requested = args
+        .get("agent")
+        .and_then(|a| a.as_str())
+        .unwrap_or("")
+        .trim()
+        .to_string();
+    let defs = subagents::discover(run.root);
+    let read_only: Vec<String> = [
+        "read_file",
+        "read_range",
+        "list_files",
+        "search_files",
+        "grep",
+        "git_status",
+        "git_diff",
+        "memory_search",
+        "fetch_url",
+        "diagnostics",
+    ]
+    .iter()
+    .map(|s| s.to_string())
+    .collect();
+    let (sub_mode, extra_system, allowed_tools, model): (
+        &str,
+        String,
+        Option<Vec<String>>,
+        String,
+    ) = if requested.is_empty() || requested == "research" {
+        (
+                "plan",
+                "You are a research subagent. Investigate the workspace read-only with the available tools and report concise, concrete findings with file paths and line numbers. Do not propose edits.".to_string(),
+                Some(read_only),
+                run.model.to_string(),
+            )
+    } else if let Some(def) = subagents::find(&defs, &requested) {
+        let mapped: Vec<String> = def
+            .tools
+            .iter()
+            .map(|t| match t.as_str() {
+                "run_command" => "bash".to_string(),
+                "apply_patch" => "edit_file".to_string(),
+                other => other.trim_start_matches("functions.").to_string(),
+            })
+            .filter(|t| !t.is_empty() && t != "invoke_subagent")
+            .collect();
+        let allowed = if mapped.is_empty() {
+            None
+        } else {
+            Some(mapped)
+        };
+        let def_model = def
+            .model
+            .clone()
+            .filter(|m| m != "inherit")
+            .unwrap_or_else(|| run.model.to_string());
+        (run.mode, def.body.clone(), allowed, def_model)
+    } else {
+        (
+                run.mode,
+                format!(
+                    "You are a general subagent named \"{}\". Complete the assigned task and report back concisely with concrete results.",
+                    requested
+                ),
+                None,
+                run.model.to_string(),
+            )
+    };
+    let label = if requested.is_empty() {
+        "general".to_string()
+    } else {
+        requested
+    };
+    let sub_run_id = format!("{}-sub{}", run.run_id, turns);
+    let mut noop = |_e: AgentEvent| {};
+    let outcome = run_agent(
+        AgentRun {
+            root: run.root,
+            mode: sub_mode,
+            model: &model,
+            provider,
+            session_id: run.session_id,
+            run_id: &sub_run_id,
+            max_turns: run.max_turns.clamp(2, 12),
+            cancel: run.cancel.clone(),
+            depth: run.depth + 1,
+            extra_system: Some(extra_system),
+            allowed_tools,
+            allow_subagents: false,
+        },
+        &sub_prompt,
+        &[],
+        None,
+        None,
+        approver,
+        &mut noop,
+    );
+    let usage = Some(outcome.usage.clone());
+    let changed_files = outcome.changed_files.clone();
+    if outcome.aborted {
+        return SubagentResult {
+            outcome: ToolOutcome {
+                ok: false,
+                output: format!("Subagent {} was aborted.", label),
+                changed_files,
+            },
+            usage,
+        };
+    }
+    if !outcome.ok {
+        return SubagentResult {
+            outcome: ToolOutcome {
+                ok: false,
+                output: format!(
+                    "Subagent {} failed: {}",
+                    label,
+                    outcome.error.clone().unwrap_or_default()
+                ),
+                changed_files,
+            },
+            usage,
+        };
+    }
+    let tokens = usage
+        .as_ref()
+        .and_then(|u| u.get("total_tokens"))
+        .and_then(|v| v.as_f64())
+        .unwrap_or(0.0);
+    SubagentResult {
+        outcome: ToolOutcome {
+            ok: true,
+            output: format!(
+                "Subagent {} finished in {} turn(s), {} tokens.\n\n{}",
+                label,
+                outcome.turns,
+                tokens,
+                cap_str(&outcome.text, 12_000)
+            ),
+            changed_files,
+        },
+        usage,
+    }
 }
 
 /// Run one agent turn-loop. Emits events through `emit`; returns the outcome.
@@ -84,7 +277,7 @@ pub fn run_agent(
     approver: &mut dyn Approver,
     emit: &mut dyn FnMut(AgentEvent),
 ) -> AgentOutcome {
-    let built = build_context(
+    let mut built = build_context(
         run.root,
         prompt,
         snapshot.as_ref(),
@@ -93,6 +286,22 @@ pub fn run_agent(
         32_000,
     );
     emit(AgentEvent::ContextBuilt(built.inspect.clone()));
+    if let Some(extra) = &run.extra_system {
+        built.system = format!("{}\n\n{}", extra, built.system);
+    }
+    if run.allow_subagents {
+        let defs = subagents::discover(run.root);
+        let mut delegation = String::from(
+            "\n\n## Delegation\nUse invoke_subagent for independent work: pass a self-contained prompt. agent=\"research\" runs a read-only codebase investigation; custom subagents listed below may also be used; omit agent for a general subagent. Subagents start with a clean context and return a report; summarize it for the user.",
+        );
+        if defs.is_empty() {
+            delegation.push_str("\nNo custom subagents are defined in .agents/agents/.");
+        } else {
+            delegation.push_str("\nCustom subagents:\n");
+            delegation.push_str(&subagents::describe_all(&defs));
+        }
+        built.system.push_str(&delegation);
+    }
 
     let mut messages: Vec<ChatMessage> = built
         .history
@@ -117,9 +326,28 @@ pub fn run_agent(
     if let Some(sel) = &built.selection {
         user_content.push_str(&format!("\n\n--- selection ---\n{}", sel));
     }
+    for att in &built.attachments {
+        if let (Some(p), Some(c)) = (
+            att.get("path").and_then(|v| v.as_str()),
+            att.get("content").and_then(|v| v.as_str()),
+        ) {
+            user_content.push_str(&format!("\n\n--- {} ---\n{}", p, c));
+        }
+    }
     messages.push(ChatMessage::user(&user_content));
 
-    let tools = tool_defs();
+    let mut tools = tool_defs();
+    if let Some(allowed) = &run.allowed_tools {
+        tools.retain(|t| {
+            t["function"]["name"]
+                .as_str()
+                .map(|n| allowed.iter().any(|a| a == n))
+                .unwrap_or(false)
+        });
+    }
+    if !run.allow_subagents || run.depth >= MAX_SUBAGENT_DEPTH {
+        tools.retain(|t| t["function"]["name"].as_str() != Some("invoke_subagent"));
+    }
     let max_turns = run.max_turns.max(1);
     let mut turns = 0u32;
     let mut prompt_tokens = 0.0;
@@ -283,6 +511,30 @@ pub fn run_agent(
                 name: name.clone(),
                 summary,
             });
+            if name == "invoke_subagent" {
+                let result = run_subagent_tool(run.provider.clone(), &run, &args, turns, approver);
+                if let Some(u) = result.usage.as_ref() {
+                    prompt_tokens += num(u.get("prompt_tokens"));
+                    completion_tokens += num(u.get("completion_tokens"));
+                    total_tokens += num(u.get("total_tokens"));
+                }
+                emit(AgentEvent::ToolEnd {
+                    name: name.clone(),
+                    ok: result.outcome.ok,
+                    preview: cap_str(&result.outcome.output, 400),
+                });
+                for p in &result.outcome.changed_files {
+                    changed.push(p.clone());
+                }
+                messages.push(ChatMessage {
+                    role: "tool".into(),
+                    content: result.outcome.output,
+                    tool_calls: None,
+                    tool_call_id: if id.is_empty() { None } else { Some(id) },
+                    name: if name.is_empty() { None } else { Some(name) },
+                });
+                continue;
+            }
             let outcome = execute_tool(
                 run.root,
                 run.mode,

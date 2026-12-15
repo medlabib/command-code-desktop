@@ -7,7 +7,8 @@ use crate::jsutil::{cap_str, js_len, js_string, now_ms};
 use crate::memory;
 use crate::memory_index::{retrieve, RetrieveOpts};
 use crate::sessions::Message;
-use crate::workspace::{discover_instructions, is_sensitive_path};
+use crate::workspace::{discover_instructions, is_sensitive_path, search_files};
+use regex::Regex;
 use serde_json::{json, Map, Value};
 
 pub fn est_tokens(text: &str) -> usize {
@@ -19,6 +20,7 @@ pub struct BuiltContext {
     pub history: Vec<Message>,
     pub open_file: Option<Value>,
     pub selection: Option<String>,
+    pub attachments: Vec<Value>,
     pub inspect: Value,
 }
 
@@ -253,6 +255,46 @@ pub fn build_context(
         }
     }
 
+    // 3b. explicit @-mentioned attachments (same bounds as open files)
+    let mut attachment_sections: Vec<Value> = Vec::new();
+    if let Some(s) = snapshot {
+        if let Some(arr) = s.get("attachments").and_then(|a| a.as_array()) {
+            for att in arr.iter().take(8) {
+                let p = att.get("path").and_then(|v| v.as_str()).unwrap_or("");
+                if p.is_empty() || att.get("content").map(|c| c.is_null()).unwrap_or(true) {
+                    continue;
+                }
+                if is_excluded_from_context(root, p, false) {
+                    excluded.push(json!({
+                        "path": p,
+                        "reason": if is_sensitive_path(p) { "sensitive file (possible secret)" } else { "matched .gitignore" },
+                    }));
+                    continue;
+                }
+                let text = js_string(att.get("content"));
+                let len = js_len(&text);
+                let shown = if len > 12000 {
+                    truncated_early.push(format!("{} (attachment)", p));
+                    format!(
+                        "{}\n[…truncated {} chars — attachment is larger than the inclusion bound…]",
+                        cap_str(&text, 12000),
+                        len - 12000
+                    )
+                } else {
+                    text
+                };
+                push(
+                    "attachment",
+                    p.to_string(),
+                    &shown,
+                    None,
+                    None,
+                    &mut sections,
+                );
+                attachment_sections.push(json!({ "path": p, "content": shown }));
+            }
+        }
+    }
     // 4. memory (lexical, budgeted, approved records only)
     let docs = memory::memory_docs(root, false);
     let mem_query = format!("{} {}", prompt, file_path);
@@ -380,6 +422,9 @@ pub fn build_context(
         "- After edits are applied, run the relevant build/test command with bash to verify (when obvious).".to_string(),
         "- Be concise. Explain what you changed and why. Include file paths.".to_string(),
         "- Never invent file contents; read first.".to_string(),
+        "- Prefer a short plan for multi-step work. When you produce an implementation plan or walkthrough for the user, save it with write_artifact (kind: implementation_plan or walkthrough).".to_string(),
+        "- Delegate independent research to a subagent with invoke_subagent (agent \"research\" is read-only; named custom agents may also be used). Summarize what each subagent returned.".to_string(),
+        "- Use fetch_url to read public web documentation when a task needs current external information.".to_string(),
     ];
     for s in &sections {
         match s.kind {
@@ -411,6 +456,7 @@ pub fn build_context(
         .iter()
         .find(|s| s.kind == "selection")
         .map(|s| s.text.clone());
+    let attachments = attachment_sections;
 
     let estimated = est_tokens(&system)
         + history_for_model
@@ -419,7 +465,7 @@ pub fn build_context(
             .sum::<usize>()
         + sections
             .iter()
-            .filter(|s| s.kind == "open-file" || s.kind == "selection")
+            .filter(|s| matches!(s.kind, "open-file" | "selection" | "attachment"))
             .map(|s| s.tokens)
             .sum::<usize>();
 
@@ -464,10 +510,60 @@ pub fn build_context(
         history: history_for_model,
         open_file,
         selection,
+        attachments,
         inspect,
     }
 }
 
+/// Resolve `@path` mentions in a prompt into explicit file attachments.
+/// Exact workspace paths win; otherwise the first matching file name is used.
+/// Content is capped at 20k chars, at most 6 files. Sensitive files are still
+/// resolved here and are excluded later by the context builder.
+pub fn resolve_mentions(root: &str, prompt: &str) -> Vec<(String, String)> {
+    let mut out: Vec<(String, String)> = Vec::new();
+    let Ok(re) = Regex::new(r"(?:^|[\s(\[])\@([A-Za-z0-9_./\\-]+)") else {
+        return out;
+    };
+    for cap in re.captures_iter(prompt).take(20) {
+        if out.len() >= 6 {
+            break;
+        }
+        let token = cap
+            .get(1)
+            .map(|m| m.as_str())
+            .unwrap_or("")
+            .trim_end_matches(['.', ',', ';', ':', ')', ']', '?', '!', '"', '\''])
+            .trim_start_matches("./")
+            .to_string();
+        if token.is_empty()
+            || token.len() > 200
+            || token.contains("..")
+            || token.starts_with('/')
+            || token.starts_with('\\')
+            || token.contains(':')
+        {
+            continue;
+        }
+        if out.iter().any(|(p, _)| p == &token) {
+            continue;
+        }
+        let resolved = match crate::workspace::read_file(root, &token) {
+            Ok(content) => Some((token.clone(), content)),
+            Err(_) => search_files(root, &token, 1)
+                .into_iter()
+                .next()
+                .and_then(|path| {
+                    crate::workspace::read_file(root, &path)
+                        .ok()
+                        .map(|c| (path, c))
+                }),
+        };
+        if let Some((path, content)) = resolved {
+            out.push((path, cap_str(&content, 20_000)));
+        }
+    }
+    out
+}
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -3,7 +3,7 @@
 //! read-only; YOLO auto-applies (explicitly higher risk).
 
 use cmdc_core::jsutil::cap_str;
-use cmdc_core::{memory, memory_index, staging, workspace};
+use cmdc_core::{artifacts, checkpoints, memory, memory_index, staging, workspace};
 use serde_json::{json, Value};
 
 pub const WRITE_TOOLS: [&str; 5] = [
@@ -46,7 +46,9 @@ pub fn tool_defs() -> Vec<Value> {
         tool("git_status", "Show git branch, changed files (porcelain) and recent commits.", json!({}), &[]),
         tool("git_diff", "Show the git diff for a path (default: whole workspace).", json!({ "path": { "type": "string" } }), &[]),
         tool("memory_search", "Search approved project/user memory for relevant facts.", json!({ "query": { "type": "string" } }), &["query"]),
-        tool("memory_suggest", "Suggest a memory for the user to approve (does NOT save it as a record directly).", json!({ "text": { "type": "string" }, "tags": { "type": "array", "items": { "type": "string" } } }), &["text"]),
+        tool("memory_suggest", "Suggest a memory for the user to approve (does NOT save it as a record directly).", json!({ "text": { "type": "string" }, "tags": { "type": "array", "items": { "type": "string" } } }), &["text"]),        tool("invoke_subagent", "Delegate an independent task to a subagent with a clean context. Use agent=\"research\" for read-only codebase research, a custom agent name from the available subagents list, or omit agent for a general subagent. The subagent returns a concise report and its token usage counts toward the run.", json!({ "agent": { "type": "string" }, "prompt": { "type": "string", "description": "Task for the subagent." }, "description": { "type": "string" } }), &["prompt"]),
+        tool("fetch_url", "Fetch a public web page over http/https and return its visible text (bounded).", json!({ "url": { "type": "string" }, "max_chars": { "type": "number" } }), &["url"]),
+        tool("write_artifact", "Save a reviewable deliverable (implementation plan, walkthrough, note, review) for the user in the Artifacts view. Re-writing the same kind+title in one run updates it.", json!({ "kind": { "type": "string" }, "title": { "type": "string" }, "content": { "type": "string" } }), &["title", "content"]),
     ]
 }
 
@@ -65,6 +67,9 @@ pub fn validate_tool_args(name: &str, args: &Value) -> Result<(), String> {
         "bash" => &["command"],
         "memory_search" => &["query"],
         "memory_suggest" => &["text"],
+        "invoke_subagent" => &["prompt"],
+        "fetch_url" => &["url"],
+        "write_artifact" => &["title", "content"],
         _ => &[],
     };
     for n in need {
@@ -86,6 +91,8 @@ pub fn validate_tool_args(name: &str, args: &Value) -> Result<(), String> {
 #[derive(Debug, Clone)]
 pub enum Decision {
     Approved,
+    /// Approve only the listed hunk indices of a staged edit.
+    ApprovedHunks(Vec<usize>),
     Denied(String),
 }
 
@@ -178,8 +185,164 @@ pub fn summarize_tool(name: &str, args: &Value) -> String {
         "git_diff" => format!("Git diff {}", p),
         "memory_search" => format!("Memory: {}", arg_str(args, "query").unwrap_or("")),
         "memory_suggest" => "Memory suggestion".into(),
+        "invoke_subagent" => format!(
+            "Subagent {}: {}",
+            arg_str(args, "agent").unwrap_or("general"),
+            cap_str(arg_str(args, "prompt").unwrap_or(""), 80)
+        ),
+        "fetch_url" => format!("Fetch {}", cap_str(arg_str(args, "url").unwrap_or(""), 100)),
+        "write_artifact" => format!(
+            "Artifact: {}",
+            cap_str(arg_str(args, "title").unwrap_or(""), 80)
+        ),
         _ => name.to_string(),
     }
+}
+
+fn fetch_url_text(url: &str, max_chars: usize) -> Result<String, String> {
+    use std::io::Read;
+    let u = url.trim();
+    if !(u.starts_with("http://") || u.starts_with("https://")) {
+        return Err("url must start with http:// or https://".into());
+    }
+    let client = reqwest::blocking::Client::builder()
+        .connect_timeout(std::time::Duration::from_secs(10))
+        .timeout(std::time::Duration::from_secs(25))
+        .user_agent("CommandCodeDesktop/0.1 (+local)")
+        .build()
+        .map_err(|e| format!("http client error: {}", e))?;
+    let resp = client
+        .get(u)
+        .send()
+        .map_err(|e| format!("network error: {}", e))?;
+    let status = resp.status();
+    let ctype = resp
+        .headers()
+        .get("content-type")
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("")
+        .to_lowercase();
+    let mut body = String::new();
+    resp.take(1_500_000)
+        .read_to_string(&mut body)
+        .map_err(|e| format!("read error: {}", e))?;
+    if !status.is_success() {
+        return Err(format!(
+            "HTTP {}: {}",
+            status.as_u16(),
+            cap_str(body.trim(), 200)
+        ));
+    }
+    let text = if ctype.contains("html") {
+        html_to_text(&body)
+    } else {
+        body
+    };
+    let total = text.chars().count();
+    let mut out: String = text.trim().chars().take(max_chars).collect();
+    if total > max_chars {
+        out.push_str("\n…[truncated]");
+    }
+    Ok(out)
+}
+
+fn html_to_text(html: &str) -> String {
+    let lower = html.to_lowercase();
+    let mut out = String::new();
+    let mut i = 0usize;
+    while i < html.len() {
+        let rest = &html[i..];
+        if rest.starts_with('<') {
+            if let Some(end_rel) = rest.find('>') {
+                let tag_end = i + end_rel;
+                let tag = &lower[i..=tag_end];
+                let name: String = tag
+                    .trim_start_matches('<')
+                    .trim_start_matches('/')
+                    .chars()
+                    .take_while(|c| c.is_ascii_alphanumeric())
+                    .collect();
+                if name == "script" || name == "style" {
+                    let close = format!("</{}", name);
+                    if let Some(close_rel) = lower[tag_end + 1..].find(&close) {
+                        let after_open = tag_end + 1 + close_rel;
+                        if let Some(gt) = lower[after_open..].find('>') {
+                            i = after_open + gt + 1;
+                            continue;
+                        }
+                    }
+                    i = tag_end + 1;
+                    continue;
+                }
+                if matches!(
+                    name.as_str(),
+                    "br" | "p"
+                        | "div"
+                        | "li"
+                        | "tr"
+                        | "h1"
+                        | "h2"
+                        | "h3"
+                        | "h4"
+                        | "h5"
+                        | "h6"
+                        | "section"
+                        | "article"
+                        | "title"
+                        | "pre"
+                        | "blockquote"
+                ) {
+                    out.push('\n');
+                }
+                i = tag_end + 1;
+                continue;
+            }
+        }
+        if rest.starts_with("&amp;") {
+            out.push('&');
+            i += 5;
+            continue;
+        }
+        if rest.starts_with("&lt;") {
+            out.push('<');
+            i += 4;
+            continue;
+        }
+        if rest.starts_with("&gt;") {
+            out.push('>');
+            i += 4;
+            continue;
+        }
+        if rest.starts_with("&quot;") {
+            out.push('"');
+            i += 6;
+            continue;
+        }
+        if rest.starts_with("&#39;") || rest.starts_with("&apos;") {
+            out.push('\'');
+            i += 5;
+            continue;
+        }
+        if rest.starts_with("&nbsp;") {
+            out.push(' ');
+            i += 6;
+            continue;
+        }
+        if let Some(ch) = rest.chars().next() {
+            out.push(ch);
+            i += ch.len_utf8();
+        } else {
+            break;
+        }
+    }
+    let mut lines: Vec<String> = Vec::new();
+    for line in out.split('\n') {
+        let t = line.split_whitespace().collect::<Vec<_>>().join(" ");
+        if !t.is_empty() {
+            lines.push(t);
+        }
+    }
+    lines.join("\n")
 }
 
 /// Execute one tool call. `mode` is plan | agent | yolo. `approver` is needed
@@ -367,13 +530,35 @@ pub fn execute_tool(
             let stage_id = stage["id"].as_str().unwrap_or("").to_string();
             let hunks = stage["add"].as_i64().unwrap_or(0);
             let dels = stage["del"].as_i64().unwrap_or(0);
+            let applied_content = |root: &str, path: &str, before: &str, after: &str| -> String {
+                if before == after {
+                    after.to_string()
+                } else {
+                    workspace::safe_resolve_real(root, path)
+                        .ok()
+                        .and_then(|abs| std::fs::read_to_string(abs).ok())
+                        .unwrap_or_else(|| after.to_string())
+                }
+            };
             if mode == "yolo" {
                 return match staging::apply_stage(root, &stage_id) {
-                    Ok(_) => ToolOutcome {
-                        ok: true,
-                        output: format!("Applied {} to {} (+{} -{}).", name, path, hunks, dels),
-                        changed_files: vec![path],
-                    },
+                    Ok(_) => {
+                        let actual = applied_content(root, &path, &before, &after);
+                        checkpoints::record(
+                            root,
+                            Some(run_id),
+                            session_id,
+                            Some(&stage_id),
+                            &path,
+                            &before,
+                            &actual,
+                        );
+                        ToolOutcome {
+                            ok: true,
+                            output: format!("Applied {} to {} (+{} -{}).", name, path, hunks, dels),
+                            changed_files: vec![path],
+                        }
+                    }
                     Err(e) => out(false, format!("Error applying {}: {}", path, e)),
                 };
             }
@@ -381,21 +566,72 @@ pub fn execute_tool(
                 kind: "edit".into(),
                 summary: format!("{} {} (+{} -{})", name, path, hunks, dels),
                 path: Some(path.clone()),
-                before: Some(before),
-                after: Some(after),
+                before: Some(before.clone()),
+                after: Some(after.clone()),
                 command: None,
                 stage_id: Some(stage_id.clone()),
             };
             let decision = approver.approve(&req);
             match decision {
                 Decision::Approved => match staging::apply_stage(root, &stage_id) {
-                    Ok(_) => ToolOutcome {
-                        ok: true,
-                        output: format!("Applied {} to {} (approved).", name, path),
-                        changed_files: vec![path],
-                    },
+                    Ok(_) => {
+                        checkpoints::record(
+                            root,
+                            Some(run_id),
+                            session_id,
+                            Some(&stage_id),
+                            &path,
+                            &before,
+                            &after,
+                        );
+                        ToolOutcome {
+                            ok: true,
+                            output: format!("Applied {} to {} (approved).", name, path),
+                            changed_files: vec![path],
+                        }
+                    }
                     Err(e) => out(false, format!("Error applying {}: {}", path, e)),
                 },
+                Decision::ApprovedHunks(indices) => {
+                    match staging::apply_stage_hunks(root, &stage_id, &indices) {
+                        Ok(stage_after) => {
+                            let actual = applied_content(root, &path, &before, &after);
+                            checkpoints::record(
+                                root,
+                                Some(run_id),
+                                session_id,
+                                Some(&stage_id),
+                                &path,
+                                &before,
+                                &actual,
+                            );
+                            let accepted = stage_after
+                                .get("acceptedHunks")
+                                .and_then(|a| a.as_array())
+                                .map(|a| a.len())
+                                .unwrap_or(0);
+                            let total = stage_after
+                                .get("hunks")
+                                .and_then(|h| h.as_array())
+                                .map(|a| a.len())
+                                .unwrap_or(0);
+                            let status = stage_after
+                                .get("status")
+                                .and_then(|s| s.as_str())
+                                .unwrap_or("partial");
+                            let ok = status != "rejected";
+                            ToolOutcome {
+                                ok,
+                                output: format!(
+                                    "Applied {} of {} hunks to {} ({}).",
+                                    accepted, total, path, status
+                                ),
+                                changed_files: if ok { vec![path] } else { vec![] },
+                            }
+                        }
+                        Err(e) => out(false, format!("Error applying hunks to {}: {}", path, e)),
+                    }
+                }
                 Decision::Denied(reason) => {
                     staging::reject_stage(root, &stage_id);
                     out(
@@ -593,6 +829,78 @@ pub fn execute_tool(
                 Err(e) => out(false, format!("Error: {}", e)),
             }
         }
+        "invoke_subagent" => out(
+            false,
+            "Error: invoke_subagent is handled by the agent loop, not as a direct tool call."
+                .into(),
+        ),
+        "fetch_url" => {
+            let url = arg_str(args, "url").unwrap_or("");
+            let max_chars = arg_num(args, "max_chars", 20_000.0).clamp(500.0, 60_000.0) as usize;
+            match fetch_url_text(url, max_chars) {
+                Ok(text) => out(true, text),
+                Err(e) => out(false, format!("Error: {}", e)),
+            }
+        }
+        "write_artifact" => {
+            let kind = arg_str(args, "kind").unwrap_or("note");
+            let title = arg_str(args, "title").unwrap_or("");
+            let content = arg_str(args, "content").unwrap_or("");
+            match artifacts::create(root, kind, title, content, Some(run_id), None, session_id, "agent") {
+                Ok(rec) => out(
+                    true,
+                    format!(
+                        "Saved artifact {} (kind {}): {}. The user can review it in the Artifacts view.",
+                        rec["id"].as_str().unwrap_or(""),
+                        rec["kind"].as_str().unwrap_or("note"),
+                        rec["title"].as_str().unwrap_or("")
+                    ),
+                ),
+                Err(e) => out(false, format!("Error: {}", e)),
+            }
+        }
         _ => out(false, format!("Error: unknown tool: {}", name)),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn html_to_text_strips_scripts_styles_and_tags() {
+        let html = "<html><head><style>x{color:red}</style><script>bad()</script></head><body><h1>Title &amp; more</h1><p>Hello <b>world</b></p><ul><li>one</li><li>two</li></ul></body></html>";
+        let text = html_to_text(html);
+        assert!(!text.contains("bad()"));
+        assert!(!text.contains("color:red"));
+        assert!(!text.contains('<'));
+        assert!(text.contains("Title & more"));
+        assert!(text.contains("Hello world"));
+        assert!(text.contains("one"));
+        assert!(text.contains("two"));
+    }
+
+    #[test]
+    fn fetch_rejects_non_http_urls() {
+        assert!(fetch_url_text("file:///etc/passwd", 100).is_err());
+        assert!(fetch_url_text("ftp://example.com/x", 100).is_err());
+    }
+
+    #[test]
+    fn new_tools_are_advertised_and_validated() {
+        let names: Vec<String> = tool_defs()
+            .iter()
+            .filter_map(|t| t["function"]["name"].as_str().map(|s| s.to_string()))
+            .collect();
+        for n in ["invoke_subagent", "fetch_url", "write_artifact"] {
+            assert!(names.contains(&n.to_string()), "missing tool {}", n);
+        }
+        assert!(validate_tool_args("invoke_subagent", &json!({ "prompt": "x" })).is_ok());
+        assert!(validate_tool_args("invoke_subagent", &json!({})).is_err());
+        assert!(validate_tool_args("fetch_url", &json!({ "url": "https://example.com" })).is_ok());
+        assert!(
+            validate_tool_args("write_artifact", &json!({ "title": "t", "content": "c" })).is_ok()
+        );
+        assert!(summarize_tool("write_artifact", &json!({ "title": "Plan" })).contains("Plan"));
     }
 }

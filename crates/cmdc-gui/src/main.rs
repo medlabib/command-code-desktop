@@ -9,6 +9,7 @@
 
 mod app;
 mod selftest;
+mod theme;
 
 use std::path::PathBuf;
 

@@ -4,10 +4,14 @@
 //! no network and no keys. Exit code 0 = every check passed.
 
 use cmdc_agent::provider::{scripted_text, scripted_tool_call, StubProvider};
-use cmdc_agent::{run_agent, AgentEvent, AgentRun, AutoApprover};
+use cmdc_agent::{
+    run_agent, AgentEvent, AgentRun, ApprovalRequest, Approver, AutoApprover, Decision,
+};
 use cmdc_core::jsutil::test_dir;
+use cmdc_core::sessions::compact_history;
 use cmdc_core::{
-    audit, memory, memory_index, scheduler, snapshots, staging, task_store, working_memory,
+    artifacts, audit, checkpoints, context, memory, memory_index, scheduler, snapshots, staging,
+    task_store, working_memory,
 };
 use serde_json::json;
 use std::sync::atomic::AtomicBool;
@@ -66,6 +70,10 @@ pub fn run_selftest() -> i32 {
             run_id: "run-selftest",
             max_turns: 6,
             cancel: cancel.clone(),
+            depth: 0,
+            extra_system: None,
+            allowed_tools: None,
+            allow_subagents: true,
         },
         "Make a.txt say HELLO",
         &[],
@@ -109,12 +117,28 @@ pub fn run_selftest() -> i32 {
         "no pending stages left after apply",
         staging::list_pending(&root).is_empty(),
     );
+    // 1b. checkpoint for the applied edit can be restored
+    let cps = checkpoints::list(&root, 10);
+    c.check(
+        "checkpoint recorded for applied edit",
+        cps.len() == 1 && cps[0]["path"] == json!("a.txt"),
+    );
+    let restored = checkpoints::restore(&root, cps[0]["id"].as_str().unwrap(), false);
+    c.check(
+        "checkpoint restores previous content",
+        restored.is_ok()
+            && std::fs::read_to_string(dir.join("a.txt")).unwrap_or_default() == "hello\n",
+    );
+    std::fs::write(dir.join("a.txt"), "HELLO\n").unwrap();
 
-    // 2. plan mode refuses writes
+    // 2. plan mode refuses writes but can save artifacts
     let provider_plan = Arc::new(StubProvider::new(
         "plan-stub",
         vec![
-            scripted_tool_call("write_file", json!({ "path": "plan.txt", "content": "x" })),
+            scripted_tool_call(
+                "write_artifact",
+                json!({ "kind": "implementation_plan", "title": "Selftest plan", "content": "# Plan\n- step one" }),
+            ),
             scripted_text("ok"),
         ],
     ));
@@ -129,6 +153,10 @@ pub fn run_selftest() -> i32 {
             run_id: "run-plan",
             max_turns: 3,
             cancel: cancel.clone(),
+            depth: 0,
+            extra_system: None,
+            allowed_tools: None,
+            allow_subagents: true,
         },
         "plan only",
         &[],
@@ -140,6 +168,19 @@ pub fn run_selftest() -> i32 {
     c.check(
         "plan mode finished",
         plan_outcome.ok && !dir.join("plan.txt").exists(),
+    );
+    let arts = artifacts::list(&root, 10);
+    c.check(
+        "artifact saved in plan mode",
+        arts.len() == 1 && arts[0]["kind"] == json!("implementation_plan"),
+    );
+    let art_full = artifacts::get(&root, arts[0]["id"].as_str().unwrap_or("")).unwrap_or(json!({}));
+    c.check(
+        "artifact content stored",
+        art_full["content"]
+            .as_str()
+            .unwrap_or("")
+            .contains("step one"),
     );
 
     // 3. session store round trip
@@ -158,11 +199,45 @@ pub fn run_selftest() -> i32 {
         .clone();
     sessions.append_message(&sid, "user", "hello", Default::default());
     sessions.append_message(&sid, "assistant", "hi there", Default::default());
+    for i in 0..6 {
+        sessions.append_message(
+            &sid,
+            if i % 2 == 0 { "user" } else { "assistant" },
+            &format!("message {}", i),
+            Default::default(),
+        );
+    }
     sessions.save(&root);
     let reloaded = cmdc_core::sessions::SessionStore::load(&root);
     c.check(
         "session persisted",
-        reloaded.get(&sid).map(|s| s.messages.len()) == Some(2),
+        reloaded.get(&sid).map(|s| s.messages.len()) == Some(8),
+    );
+    let forked = sessions.fork(&root, &sid);
+    c.check(
+        "session fork links to parent",
+        forked
+            .as_ref()
+            .map(|f| f.parent_id.as_deref() == Some(sid.as_str()))
+            .unwrap_or(false),
+    );
+    let (removed, kept) = sessions.compact(&root, &sid, 3).unwrap_or((0, 0));
+    c.check(
+        "session compaction folds history",
+        removed == 5 && kept == 3,
+    );
+    let hist = sessions
+        .get(&sid)
+        .map(|s| compact_history(s, 3))
+        .unwrap_or_default();
+    c.check(
+        "compacted summary reaches the model view",
+        hist.first()
+            .map(|m| {
+                m.role == "system" && m.content.starts_with("Summary of earlier conversation:")
+            })
+            .unwrap_or(false)
+            && hist.len() == 4,
     );
 
     // 4. memory: candidate review → admit → retrieve → supersede
@@ -343,6 +418,166 @@ pub fn run_selftest() -> i32 {
         "staged edit applied",
         applied["status"] == json!("applied")
             && std::fs::read_to_string(dir.join("a.txt")).unwrap_or_default() == "HELLO\nworld\n",
+    );
+
+    // 9. subagent delegation: clean context, read-only research, merged usage
+    let sub_provider = Arc::new(StubProvider::new(
+        "subagent-stub",
+        vec![
+            scripted_tool_call(
+                "invoke_subagent",
+                json!({ "agent": "research", "prompt": "inspect a.txt" }),
+            ),
+            scripted_tool_call("read_file", json!({ "path": "a.txt" })),
+            scripted_text("Subagent report: a.txt has content."),
+            scripted_text("Main reply after subagent."),
+        ],
+    ));
+    let mut sub_approver = AutoApprover;
+    let sub_outcome = run_agent(
+        AgentRun {
+            root: &root,
+            mode: "agent",
+            model: "selftest/stub",
+            provider: sub_provider.clone(),
+            session_id: None,
+            run_id: "run-sub",
+            max_turns: 6,
+            cancel: cancel.clone(),
+            depth: 0,
+            extra_system: None,
+            allowed_tools: None,
+            allow_subagents: true,
+        },
+        "delegate",
+        &[],
+        None,
+        None,
+        &mut sub_approver,
+        &mut |_| {},
+    );
+    {
+        let reqs = sub_provider.requests.lock().unwrap();
+        c.check(
+            "subagent delegation runs nested turns",
+            sub_outcome.ok && sub_outcome.text == "Main reply after subagent." && reqs.len() == 4,
+        );
+        c.check(
+            "subagent usage is merged (28 tokens)",
+            sub_outcome.usage["total_tokens"] == json!(28),
+        );
+        c.check(
+            "subagent gets a clean, read-only context",
+            reqs.len() > 1
+                && reqs[1].messages.len() == 1
+                && !reqs[1].tools.iter().any(|t| {
+                    t["function"]["name"] == "write_file"
+                        || t["function"]["name"] == "invoke_subagent"
+                }),
+        );
+    }
+
+    // 10. hunk-selective approval + checkpoint restore
+    struct SelftestHunkApprover;
+    impl Approver for SelftestHunkApprover {
+        fn approve(&mut self, request: &ApprovalRequest) -> Decision {
+            if request.kind == "edit" {
+                Decision::ApprovedHunks(vec![0])
+            } else {
+                Decision::Denied("shell not allowed in selftest".into())
+            }
+        }
+    }
+    let h_before = "a\nb\nc\nd\ne\nf\ng\nh\ni\nj\nk\nl\nm\nn\no\np\n";
+    let h_after = "a\nB\nc\nd\ne\nf\ng\nh\ni\nj\nk\nl\nm\nn\nO\np\n";
+    std::fs::write(dir.join("h.txt"), h_before).unwrap();
+    let hunk_provider = Arc::new(StubProvider::new(
+        "hunk-stub",
+        vec![
+            scripted_tool_call(
+                "edit_file",
+                json!({ "path": "h.txt", "old_string": h_before, "new_string": h_after }),
+            ),
+            scripted_text("hunk applied"),
+        ],
+    ));
+    let mut hunk_approver = SelftestHunkApprover;
+    let h_outcome = run_agent(
+        AgentRun {
+            root: &root,
+            mode: "agent",
+            model: "selftest/stub",
+            provider: hunk_provider,
+            session_id: None,
+            run_id: "run-hunk",
+            max_turns: 3,
+            cancel: cancel.clone(),
+            depth: 0,
+            extra_system: None,
+            allowed_tools: None,
+            allow_subagents: true,
+        },
+        "two edits",
+        &[],
+        None,
+        None,
+        &mut hunk_approver,
+        &mut |_| {},
+    );
+    let h_now = std::fs::read_to_string(dir.join("h.txt")).unwrap_or_default();
+    c.check(
+        "hunk-selective approval applied only the accepted hunk",
+        h_outcome.ok
+            && h_now.contains("a\nB\n")
+            && !h_now.contains("O\n")
+            && h_now.contains("\nn\no\np\n"),
+    );
+    let h_cp = checkpoints::list(&root, 10)
+        .into_iter()
+        .find(|c| c["path"] == json!("h.txt"))
+        .and_then(|c| c["id"].as_str().map(|s| s.to_string()));
+    c.check("partial apply recorded a checkpoint", h_cp.is_some());
+    if let Some(id) = h_cp {
+        let _ = checkpoints::restore(&root, &id, false);
+    }
+    c.check(
+        "restoring the hunk checkpoint reverts the file",
+        std::fs::read_to_string(dir.join("h.txt")).unwrap_or_default() == h_before,
+    );
+
+    // 11. themes + attachments
+    let themes = crate::theme::all();
+    c.check(
+        "built-in themes available (>= 8, dark + light)",
+        themes.len() >= 8 && themes.iter().any(|t| t.dark) && themes.iter().any(|t| !t.dark),
+    );
+    let (td, vis) = crate::theme::activate("gruvbox");
+    c.check(
+        "theme switch applies visuals",
+        td.id == "gruvbox" && vis.dark_mode && crate::theme::current().id == "gruvbox",
+    );
+    crate::theme::set_current(&crate::theme::find(crate::theme::DEFAULT_THEME));
+    let built = context::build_context(
+        &root,
+        "look",
+        Some(
+            &json!({ "attachments": [{ "path": "a.txt", "content": "HELLO\n" }, { "path": ".env", "content": "SECRET=1" }] }),
+        ),
+        &[],
+        None,
+        32_000,
+    );
+    c.check(
+        "attachments included, sensitive file excluded",
+        built.attachments.len() == 1
+            && built.inspect["sections"]
+                .as_array()
+                .map(|a| a.iter().any(|s| s["kind"] == "attachment"))
+                .unwrap_or(false)
+            && built.inspect["excluded"]
+                .as_array()
+                .map(|a| a.iter().any(|e| e["path"] == ".env"))
+                .unwrap_or(false),
     );
 
     println!(

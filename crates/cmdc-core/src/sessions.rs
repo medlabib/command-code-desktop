@@ -282,6 +282,85 @@ impl SessionStore {
             false
         }
     }
+    /// Fork a session into a new conversation (keeps messages, links to parent).
+    pub fn fork(&mut self, root: &str, id: &str) -> Option<Session> {
+        let src = self.get(id)?.clone();
+        let now = now_ms();
+        let new_id = format!(
+            "s{}-{}",
+            crate::jsutil::base36(now as u64),
+            crate::jsutil::rand_hex(2)
+        );
+        let s = Session {
+            id: new_id,
+            version: STORE_VERSION,
+            title: capped_title(&format!("Fork of {}", src.title)),
+            mode: src.mode.clone(),
+            model: src.model.clone(),
+            root: root.to_string(),
+            parent_id: Some(src.id.clone()),
+            worktree: src.worktree.clone(),
+            cli_session_id: None,
+            created_at: now,
+            updated_at: now,
+            pinned: false,
+            messages: src.messages.clone(),
+            timeline: src.timeline.clone(),
+            summary: src.summary.clone(),
+            checkpoints: src.checkpoints.clone(),
+        };
+        self.sessions.push(s);
+        let idx = self.sessions.len() - 1;
+        self.save(root);
+        Some(self.sessions[idx].clone())
+    }
+
+    /// Compact a session in place: fold older user/assistant messages into a
+    /// rolling summary and keep the last `keep_tail` messages. Returns
+    /// (removed_count, kept_count).
+    pub fn compact(&mut self, root: &str, id: &str, keep_tail: usize) -> Option<(usize, usize)> {
+        let s = self.get_mut(id)?;
+        let hist_idx: Vec<usize> = s
+            .messages
+            .iter()
+            .enumerate()
+            .filter(|(_, m)| m.role == "user" || m.role == "assistant")
+            .map(|(i, _)| i)
+            .collect();
+        if hist_idx.len() <= keep_tail + 2 {
+            return Some((0, hist_idx.len()));
+        }
+        let split = hist_idx.len() - keep_tail;
+        let head_idx = hist_idx[..split].to_vec();
+        let text: String = head_idx
+            .iter()
+            .map(|&i| {
+                let m = &s.messages[i];
+                format!(
+                    "{}: {}",
+                    if m.role == "user" {
+                        "User"
+                    } else {
+                        "Assistant"
+                    },
+                    cap_str(&m.content, 300)
+                )
+            })
+            .collect::<Vec<_>>()
+            .join("\n");
+        let text = cap_str(&text, 16000);
+        s.summary = Some(json!({ "text": text, "coversCount": split, "ts": now_ms() }));
+        let before = s.messages.len();
+        for &i in head_idx.iter().rev() {
+            s.messages.remove(i);
+        }
+        s.updated_at = now_ms();
+        let removed = before - s.messages.len();
+        let kept = hist_idx.len() - split;
+        self.save(root);
+        Some((removed, kept))
+    }
+
     pub fn list_summaries(&self, root: &str) -> Vec<Value> {
         let mut list: Vec<&Session> = self
             .sessions
@@ -325,12 +404,12 @@ pub fn compact_history(session: &Session, keep_tail: usize) -> Vec<Message> {
         .iter()
         .filter(|m| m.role == "user" || m.role == "assistant")
         .collect();
-    if msgs.len() <= keep_tail + 2 {
-        return msgs.into_iter().cloned().collect();
-    }
-    let split = msgs.len() - keep_tail;
-    let head = &msgs[..split];
-    let tail = &msgs[split..];
+    let summary_text: Option<String> = session
+        .summary
+        .as_ref()
+        .and_then(|s| s.get("text"))
+        .map(|t| crate::jsutil::js_string(Some(t)))
+        .filter(|t| !t.is_empty());
     let prefix = |m: &Message| -> String {
         let who = if m.role == "user" {
             "User: "
@@ -339,44 +418,48 @@ pub fn compact_history(session: &Session, keep_tail: usize) -> Vec<Message> {
         };
         format!("{}{}", who, cap_str(&m.content, 300))
     };
-    let mut summary_text: String = match &session.summary {
-        Some(Value::Object(s)) if s.get("text").map(|t| !t.is_null()).unwrap_or(false) => {
-            let mut text = crate::jsutil::js_string(s.get("text"));
-            let covered = s
-                .get("coversCount")
-                .and_then(|c| c.as_u64())
-                .map(|c| c as usize)
-                .unwrap_or(head.len());
-            let middle: Vec<String> = head
-                .iter()
-                .skip(covered.min(head.len()))
-                .map(|m| prefix(m))
-                .collect();
-            if !middle.is_empty() {
-                text.push_str("\n---\nSince that summary:\n");
-                text.push_str(&middle.join("\n"));
-            }
-            text
+    let summary_msg = |text: &str| Message {
+        role: "system".into(),
+        content: format!("Summary of earlier conversation:\n{}", cap_str(text, 16000)),
+        ts: now_ms(),
+        extra: Map::new(),
+    };
+    if msgs.len() <= keep_tail + 2 {
+        let mut out = Vec::new();
+        if let Some(t) = &summary_text {
+            out.push(summary_msg(t));
         }
-        _ => head
+        out.extend(msgs.into_iter().cloned());
+        return out;
+    }
+    let split = msgs.len() - keep_tail;
+    let head = &msgs[..split];
+    let tail = &msgs[split..];
+    let text = match &summary_text {
+        Some(t) => {
+            let mut x = t.clone();
+            if !head.is_empty() {
+                x.push_str("\n---\nSince that summary:\n");
+                x.push_str(
+                    &head
+                        .iter()
+                        .map(|m| prefix(m))
+                        .collect::<Vec<_>>()
+                        .join("\n"),
+                );
+            }
+            x
+        }
+        None => head
             .iter()
             .map(|m| prefix(m))
             .collect::<Vec<_>>()
             .join("\n"),
     };
-    if summary_text.len() > 16_000 {
-        summary_text = cap_str(&summary_text, 16_000);
-    }
-    let mut out = vec![Message {
-        role: "system".into(),
-        content: format!("Summary of earlier conversation:\n{}", summary_text),
-        ts: now_ms(),
-        extra: Map::new(),
-    }];
+    let mut out = vec![summary_msg(&text)];
     out.extend(tail.iter().map(|m| (*m).clone()));
     out
 }
-
 pub fn sessions_path(root: &str) -> std::path::PathBuf {
     store_path(root)
 }

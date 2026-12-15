@@ -3,6 +3,7 @@
 //! background thread; approvals are brokered through channels; edits are
 //! always staged in the core store before applying.
 
+use crate::theme;
 use cmdc_agent::provider::{
     list_cc_models, provider_for_model, provider_status as agent_provider_status,
 };
@@ -14,18 +15,15 @@ use cmdc_core::sessions::{compact_history, Message, SessionStore};
 use cmdc_core::store::{atomic_write, cmd_ui_dir, read_capped};
 use cmdc_core::task_store::TaskStore;
 use cmdc_core::working_memory::WorkingMemory;
-use cmdc_core::{audit, memory, memory_index, scheduler, snapshots, staging, workflows, workspace};
+use cmdc_core::{
+    artifacts, audit, checkpoints, context, memory, memory_index, scheduler, snapshots, staging,
+    subagents, workflows, workspace,
+};
 use eframe::egui::{self, RichText};
 use serde_json::{json, Value};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
 use std::sync::Arc;
-
-const ACCENT: egui::Color32 = egui::Color32::from_rgb(0x6c, 0xb6, 0xff);
-const OK_COLOR: egui::Color32 = egui::Color32::from_rgb(0x7f, 0xd0, 0x88);
-const WARN_COLOR: egui::Color32 = egui::Color32::from_rgb(0xe6, 0xc0, 0x6a);
-const ERR_COLOR: egui::Color32 = egui::Color32::from_rgb(0xf0, 0x76, 0x76);
-const DIM: egui::Color32 = egui::Color32::from_rgb(0x8c, 0x93, 0x9e);
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum View {
@@ -35,17 +33,19 @@ enum View {
     Git,
     Sessions,
     Memory,
+    Artifacts,
     Settings,
 }
 
 impl View {
-    const ALL: [View; 7] = [
+    const ALL: [View; 8] = [
         View::Cockpit,
         View::Explorer,
         View::Search,
         View::Git,
         View::Sessions,
         View::Memory,
+        View::Artifacts,
         View::Settings,
     ];
     fn label(self) -> &'static str {
@@ -54,8 +54,9 @@ impl View {
             View::Explorer => "Explorer",
             View::Search => "Search",
             View::Git => "Git",
-            View::Sessions => "Sessions",
+            View::Sessions => "Agents",
             View::Memory => "Memory",
+            View::Artifacts => "Artifacts",
             View::Settings => "Settings",
         }
     }
@@ -110,6 +111,98 @@ struct ActiveRun {
     task_run: Option<(String, String)>,
 }
 
+enum ApprovalAction {
+    ApproveAll,
+    ApplySelected(Vec<usize>),
+    Deny,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum PaletteMode {
+    All,
+    Commands,
+    Files,
+    Sessions,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum PalettePurpose {
+    Open,
+    Attach,
+}
+
+struct Palette {
+    mode: PaletteMode,
+    purpose: PalettePurpose,
+    query: String,
+    selected: usize,
+    focus: bool,
+}
+
+#[derive(Clone)]
+enum PaletteChoice {
+    Command(String),
+    File(String),
+    Attach(String),
+    Session(String),
+    Theme(String),
+}
+
+enum SlashOutcome {
+    Handled,
+    Send(String),
+}
+
+fn collect_files(tree: &Value) -> Vec<String> {
+    fn walk(nodes: &[Value], out: &mut Vec<String>) {
+        for n in nodes {
+            if n.get("type").and_then(|t| t.as_str()) == Some("dir") {
+                if let Some(ch) = n.get("children").and_then(|c| c.as_array()) {
+                    walk(ch, out);
+                }
+            } else if let Some(p) = n.get("path").and_then(|p| p.as_str()) {
+                out.push(p.to_string());
+            }
+        }
+    }
+    let mut out = Vec::new();
+    if let Some(nodes) = tree.get("tree").and_then(|t| t.as_array()) {
+        walk(nodes, &mut out);
+    }
+    out
+}
+
+fn palette_commands() -> Vec<(String, String, String)> {
+    let mut v: Vec<(String, String, String)> = Vec::new();
+    for (id, label, shortcut) in [
+        ("new_chat", "New chat", ""),
+        ("new_task", "New task in Cockpit", ""),
+        ("explorer", "View: Explorer", ""),
+        ("search", "View: Search", ""),
+        ("git", "View: Git", ""),
+        ("agents", "View: Agents (session manager)", ""),
+        ("memory", "View: Memory", ""),
+        ("artifacts", "View: Artifacts", ""),
+        ("cockpit", "View: Cockpit", ""),
+        ("settings", "View: Settings", ""),
+        ("mode_plan", "Mode: Plan (read-only)", ""),
+        ("mode_agent", "Mode: Agent (approve edits/shell)", ""),
+        ("mode_yolo", "Mode: YOLO (auto-approve)", ""),
+        ("toggle_terminal", "Toggle terminal", ""),
+        ("save", "Save active file", "Ctrl+S"),
+        ("reload", "Reload active file", ""),
+        ("fork_session", "Fork current conversation", ""),
+        ("compact_session", "Compact current conversation", ""),
+        ("run_ready", "Cockpit: run next ready task", ""),
+        ("confirm_budget", "Cockpit: confirm usage budget", ""),
+        ("restore_checkpoint", "Restore last checkpoint", ""),
+        ("refresh", "Refresh tree, git, artifacts, checkpoints", ""),
+    ] {
+        v.push((id.to_string(), label.to_string(), shortcut.to_string()));
+    }
+    v
+}
+
 pub struct App {
     root: String,
     model: String,
@@ -148,6 +241,14 @@ pub struct App {
     decision_tx: Option<Sender<Decision>>,
     active_run: Option<ActiveRun>,
     last_usage: Option<Value>,
+    hunk_sel: Vec<bool>,
+    attachments: Vec<String>,
+    palette: Option<Palette>,
+    artifacts_list: Vec<Value>,
+    viewing_artifact: Option<String>,
+    checkpoints_list: Vec<Value>,
+    subagents: Vec<Value>,
+    file_index: Vec<String>,
     term_output: String,
     term_input: String,
     term_rx: Option<Receiver<String>>,
@@ -155,6 +256,8 @@ pub struct App {
     show_terminal: bool,
     models: Vec<String>,
     providers: Value,
+    theme_id: String,
+    pending_theme: Option<String>,
     max_turns: u32,
     budget_input: String,
     new_task_goal: String,
@@ -259,6 +362,13 @@ impl App {
             "plan" | "yolo" => mode,
             _ => "agent".to_string(),
         };
+        let theme_id = settings
+            .get("theme")
+            .and_then(|t| t.as_str())
+            .unwrap_or(theme::DEFAULT_THEME)
+            .to_string();
+        let (theme_def, theme_visuals) = theme::activate(&theme_id);
+        cc.egui_ctx.set_visuals(theme_visuals);
         let session_store = SessionStore::load(&root);
         let task_store = TaskStore::load(&root);
         let working_memory = WorkingMemory::load(&root);
@@ -273,6 +383,13 @@ impl App {
         let _ = memory::migrate_scope("user", &root, false);
         let memory_items = memory::all_items(&root, false);
         let candidates = memory::list_candidates(&root, Some("pending"));
+        let artifacts_list = artifacts::list(&root, 50);
+        let checkpoints_list = checkpoints::list(&root, 12);
+        let subagents_list: Vec<Value> = subagents::discover(&root)
+            .iter()
+            .map(|d| d.to_json())
+            .collect();
+        let file_index = collect_files(&tree);
         let providers = agent_provider_status();
         App {
             root,
@@ -312,6 +429,14 @@ impl App {
             decision_tx: None,
             active_run: None,
             last_usage: None,
+            hunk_sel: vec![],
+            attachments: vec![],
+            palette: None,
+            artifacts_list,
+            viewing_artifact: None,
+            checkpoints_list,
+            subagents: subagents_list,
+            file_index,
             term_output: String::new(),
             term_input: String::new(),
             term_rx: None,
@@ -319,6 +444,8 @@ impl App {
             show_terminal: false,
             models: default_models(),
             providers,
+            theme_id: theme_def.id.to_string(),
+            pending_theme: None,
             max_turns: 25,
             budget_input: if threshold > 0 {
                 threshold.to_string()
@@ -333,12 +460,21 @@ impl App {
     }
 
     fn save_settings(&self) {
-        let data = json!({ "model": self.model, "mode": self.mode });
+        let data = json!({ "model": self.model, "mode": self.mode, "theme": self.theme_id });
         if let Ok(text) = serde_json::to_string_pretty(&data) {
             let _ = atomic_write(&settings_path(&self.root), &text);
         }
     }
 
+    fn apply_pending_theme(&mut self, ctx: &egui::Context) {
+        if let Some(id) = self.pending_theme.take() {
+            let (td, vis) = theme::activate(&id);
+            ctx.set_visuals(vis);
+            self.theme_id = td.id.to_string();
+            self.save_settings();
+            self.status = format!("Theme: {}", td.name);
+        }
+    }
     fn provider_name(&self) -> String {
         provider_for_model(&self.model).name()
     }
@@ -383,6 +519,560 @@ impl App {
 
     fn refresh_tree(&mut self) {
         self.tree = workspace::walk_tree(&self.root, "");
+        self.file_index = collect_files(&self.tree);
+    }
+    fn refresh_artifacts(&mut self) {
+        self.artifacts_list = artifacts::list(&self.root, 50);
+    }
+    fn refresh_checkpoints(&mut self) {
+        self.checkpoints_list = checkpoints::list(&self.root, 12);
+    }
+    fn refresh_subagents(&mut self) {
+        self.subagents = subagents::discover(&self.root)
+            .iter()
+            .map(|d| d.to_json())
+            .collect();
+    }
+    fn attach_file(&mut self, path: &str) {
+        if !self.attachments.iter().any(|p| p == path) {
+            self.attachments.push(path.to_string());
+            self.status = format!("Attached {}", path);
+        }
+    }
+    fn open_palette(&mut self, mode: PaletteMode, purpose: PalettePurpose) {
+        self.palette = Some(Palette {
+            mode,
+            purpose,
+            query: String::new(),
+            selected: 0,
+            focus: true,
+        });
+    }
+    fn palette_results(&self, p: &Palette) -> Vec<PaletteChoice> {
+        let (mode, q) = if p.purpose == PalettePurpose::Attach {
+            (PaletteMode::Files, p.query.trim())
+        } else if p.mode == PaletteMode::All && p.query.starts_with('>') {
+            (PaletteMode::Commands, p.query[1..].trim())
+        } else {
+            (p.mode, p.query.trim())
+        };
+        let ql = q.to_lowercase();
+        let hit = |s: &str| ql.is_empty() || s.to_lowercase().contains(&ql);
+        let mut out: Vec<PaletteChoice> = Vec::new();
+        let want_cmds = matches!(mode, PaletteMode::All | PaletteMode::Commands);
+        let want_files = matches!(mode, PaletteMode::All | PaletteMode::Files);
+        let want_sessions = matches!(mode, PaletteMode::All | PaletteMode::Sessions);
+        if want_cmds {
+            let limit = if mode == PaletteMode::All { 6 } else { 20 };
+            for (id, label, _) in palette_commands() {
+                if hit(&label) {
+                    out.push(PaletteChoice::Command(id));
+                    if out.len() >= limit {
+                        break;
+                    }
+                }
+            }
+            for t in theme::all() {
+                if hit(&format!("theme {}", t.name)) {
+                    out.push(PaletteChoice::Theme(t.id.to_string()));
+                }
+            }
+        }
+        if want_files {
+            let before = out.len();
+            let limit = if mode == PaletteMode::All { 6 } else { 16 };
+            for f in &self.file_index {
+                if hit(f) {
+                    out.push(if p.purpose == PalettePurpose::Attach {
+                        PaletteChoice::Attach(f.clone())
+                    } else {
+                        PaletteChoice::File(f.clone())
+                    });
+                    if out.len() - before >= limit {
+                        break;
+                    }
+                }
+            }
+        }
+        if want_sessions && p.purpose == PalettePurpose::Open {
+            let before = out.len();
+            let limit = if mode == PaletteMode::All { 6 } else { 12 };
+            for s in &self.sessions {
+                let title = s["title"].as_str().unwrap_or("");
+                if hit(title) {
+                    if let Some(id) = s["id"].as_str() {
+                        out.push(PaletteChoice::Session(id.to_string()));
+                        if out.len() - before >= limit {
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+        out
+    }
+    fn palette_choice_label(&self, ch: &PaletteChoice) -> (String, String) {
+        match ch {
+            PaletteChoice::Command(id) => {
+                let cmds = palette_commands();
+                if let Some((_, label, shortcut)) = cmds.iter().find(|(cid, _, _)| cid == id) {
+                    (label.clone(), shortcut.clone())
+                } else {
+                    (id.clone(), String::new())
+                }
+            }
+            PaletteChoice::File(p) => (p.clone(), String::new()),
+            PaletteChoice::Attach(p) => (p.clone(), "attach".into()),
+            PaletteChoice::Session(id) => {
+                let title = self
+                    .session_store
+                    .get(id)
+                    .map(|s| s.title.clone())
+                    .unwrap_or_else(|| id.clone());
+                (title, "session".into())
+            }
+            PaletteChoice::Theme(id) => {
+                (format!("Theme: {}", theme::find(id).name), "theme".into())
+            }
+        }
+    }
+    fn execute_choice(&mut self, ch: PaletteChoice) {
+        match ch {
+            PaletteChoice::Command(id) => self.execute_command(&id),
+            PaletteChoice::File(path) => self.open_file(&path),
+            PaletteChoice::Attach(path) => self.attach_file(&path),
+            PaletteChoice::Session(id) => self.load_session(&id),
+            PaletteChoice::Theme(id) => self.pending_theme = Some(id),
+        }
+    }
+    fn palette_ui(&mut self, ctx: &egui::Context) {
+        let Some(mut p) = self.palette.take() else {
+            return;
+        };
+        let results = self.palette_results(&p);
+        let (down, up, enter, esc) = ctx.input_mut(|i| {
+            (
+                i.consume_key(egui::Modifiers::NONE, egui::Key::ArrowDown),
+                i.consume_key(egui::Modifiers::NONE, egui::Key::ArrowUp),
+                i.consume_key(egui::Modifiers::NONE, egui::Key::Enter),
+                i.consume_key(egui::Modifiers::NONE, egui::Key::Escape),
+            )
+        });
+        if esc {
+            self.palette = None;
+            return;
+        }
+        if down && !results.is_empty() {
+            p.selected = (p.selected + 1) % results.len();
+        }
+        if up && !results.is_empty() {
+            p.selected = (p.selected + results.len() - 1) % results.len();
+        }
+        if enter && !results.is_empty() {
+            if let Some(ch) = results.get(p.selected).cloned() {
+                self.palette = None;
+                self.execute_choice(ch);
+                return;
+            }
+        }
+        let mut query_changed = false;
+        let mut clicked: Option<PaletteChoice> = None;
+        egui::Window::new("command-palette")
+            .title_bar(false)
+            .collapsible(false)
+            .resizable(false)
+            .anchor(egui::Align2::CENTER_TOP, [0.0, 64.0])
+            .fixed_size([660.0, 420.0])
+            .show(ctx, |ui| {
+                ui.horizontal(|ui| {
+                    let tag = if p.purpose == PalettePurpose::Attach {
+                        "Attach file"
+                    } else {
+                        match p.mode {
+                            PaletteMode::All => "Search",
+                            PaletteMode::Commands => "Commands",
+                            PaletteMode::Files => "Files",
+                            PaletteMode::Sessions => "Sessions",
+                        }
+                    };
+                    ui.label(RichText::new(format!("{} ›", tag)).color(theme::accent()).strong());
+                    let resp = ui.add(
+                        egui::TextEdit::singleline(&mut p.query)
+                            .hint_text(if p.purpose == PalettePurpose::Attach {
+                                "Filter files to attach…"
+                            } else {
+                                "Commands, files, sessions… (> for commands, Ctrl+P files, Ctrl+K search)"
+                            })
+                            .desired_width(f32::INFINITY),
+                    );
+                    if p.focus {
+                        resp.request_focus();
+                        p.focus = false;
+                    }
+                    if resp.changed() {
+                        query_changed = true;
+                    }
+                });
+                ui.separator();
+                egui::ScrollArea::vertical()
+                    .max_height(360.0)
+                    .auto_shrink([false, false])
+                    .show(ui, |ui| {
+                        if results.is_empty() {
+                            ui.label(
+                                RichText::new("No matches. Try a different query or '>' for commands.")
+                                    .color(theme::dim()),
+                            );
+                        }
+                        for (i, ch) in results.iter().enumerate() {
+                            let (label, detail) = self.palette_choice_label(ch);
+                            let text = if detail.is_empty() {
+                                label
+                            } else {
+                                format!("{}    {}", label, detail)
+                            };
+                            let selected = i == p.selected;
+                            let color = if selected {
+                                theme::accent()
+                            } else {
+                                theme::text()
+                            };
+                            if ui
+                                .add(
+                                    egui::Button::new(RichText::new(text).color(color))
+                                        .selected(selected),
+                                )
+                                .clicked()
+                            {
+                                clicked = Some(ch.clone());
+                            }
+                        }
+                    });
+            });
+        if let Some(ch) = clicked {
+            self.palette = None;
+            self.execute_choice(ch);
+            return;
+        }
+        if query_changed {
+            p.selected = 0;
+        }
+        self.palette = Some(p);
+    }
+    fn change_mode(&mut self, m: &str) {
+        self.mode = m.to_string();
+        self.save_settings();
+        self.status = format!("Mode: {}", m);
+    }
+    fn reload_session_view(&mut self, id: &str) {
+        if let Some(session) = self.session_store.get(id).cloned() {
+            self.chat = session
+                .messages
+                .iter()
+                .map(|m| ChatItem {
+                    kind: if m.role == "user" {
+                        ChatKind::User
+                    } else {
+                        ChatKind::Assistant
+                    },
+                    text: m.content.clone(),
+                })
+                .collect();
+        }
+    }
+    fn restore_checkpoint(&mut self, id: &str) {
+        match checkpoints::restore(&self.root, id, false) {
+            Ok(res) => {
+                let path = res["path"].as_str().unwrap_or("").to_string();
+                if let Some(i) = self
+                    .tabs
+                    .iter()
+                    .position(|t| t.path == path && t.content == t.original)
+                {
+                    self.reload_tab(i);
+                }
+                self.refresh_tree();
+                self.refresh_git();
+                self.refresh_checkpoints();
+                audit::append(
+                    &self.root,
+                    "checkpoint.restored",
+                    "user",
+                    &format!("Restored {} from a checkpoint", path),
+                    Some(&json!({ "checkpointId": id })),
+                );
+                self.refresh_audit();
+                self.status = format!("{} {}", path, res["action"].as_str().unwrap_or("restored"));
+            }
+            Err(e) => self.error = e,
+        }
+    }
+    fn execute_command(&mut self, id: &str) {
+        match id {
+            "new_chat" => self.new_chat(),
+            "new_task" => {
+                self.view = View::Cockpit;
+                self.status = "Type a goal in the Tasks section and press Add task.".into();
+            }
+            "explorer" => {
+                self.view = View::Explorer;
+                self.refresh_tree();
+            }
+            "search" => self.view = View::Search,
+            "git" => {
+                self.view = View::Git;
+                self.refresh_git();
+            }
+            "agents" => {
+                self.view = View::Sessions;
+                self.refresh_sessions();
+            }
+            "memory" => {
+                self.view = View::Memory;
+                self.refresh_memory();
+            }
+            "artifacts" => {
+                self.view = View::Artifacts;
+                self.refresh_artifacts();
+            }
+            "cockpit" => {
+                self.view = View::Cockpit;
+                self.refresh_audit();
+                self.refresh_checkpoints();
+            }
+            "settings" => self.view = View::Settings,
+            "mode_plan" => self.change_mode("plan"),
+            "mode_agent" => self.change_mode("agent"),
+            "mode_yolo" => self.change_mode("yolo"),
+            "toggle_terminal" => self.show_terminal = !self.show_terminal,
+            "save" => {
+                if self.view != View::Cockpit
+                    && self.view != View::Artifacts
+                    && !self.tabs.is_empty()
+                {
+                    let i = self.active_tab.min(self.tabs.len() - 1);
+                    self.save_tab(i);
+                }
+            }
+            "reload" => {
+                if self.view != View::Cockpit
+                    && self.view != View::Artifacts
+                    && !self.tabs.is_empty()
+                {
+                    let i = self.active_tab.min(self.tabs.len() - 1);
+                    self.reload_tab(i);
+                }
+            }
+            "fork_session" => {
+                if let Some(sid) = self.current_session.clone() {
+                    if let Some(f) = self.session_store.fork(&self.root, &sid) {
+                        self.refresh_sessions();
+                        self.status = format!("Forked conversation → {}", f.title);
+                    }
+                } else {
+                    self.error = "No active conversation to fork.".into();
+                }
+            }
+            "compact_session" => {
+                if let Some(sid) = self.current_session.clone() {
+                    if let Some((removed, kept)) = self.session_store.compact(&self.root, &sid, 4) {
+                        self.reload_session_view(&sid);
+                        self.chat.push(ChatItem {
+                            kind: ChatKind::Info,
+                            text: format!(
+                                "Compacted {} message(s) into a rolling summary; kept {}.",
+                                removed, kept
+                            ),
+                        });
+                        self.refresh_sessions();
+                        self.status = "Conversation compacted.".into();
+                    }
+                } else {
+                    self.error = "No active conversation to compact.".into();
+                }
+            }
+            "run_ready" => self.pump_queue(),
+            "confirm_budget" => {
+                self.task_store.confirm_budget();
+                self.status = "Budget confirmed.".into();
+                audit::append(
+                    &self.root,
+                    "budget.confirmed",
+                    "user",
+                    "Usage budget confirmed",
+                    None,
+                );
+                self.refresh_audit();
+                self.pump_queue();
+            }
+            "restore_checkpoint" => {
+                if let Some(cp) = self.checkpoints_list.first() {
+                    let id = cp["id"].as_str().unwrap_or("").to_string();
+                    self.restore_checkpoint(&id);
+                } else {
+                    self.status = "No checkpoints to restore.".into();
+                }
+            }
+            "refresh" => {
+                self.refresh_tree();
+                self.refresh_git();
+                self.refresh_stages();
+                self.refresh_artifacts();
+                self.refresh_checkpoints();
+                self.refresh_subagents();
+                self.refresh_memory();
+                self.refresh_sessions();
+                self.refresh_audit();
+                self.status = "Refreshed.".into();
+            }
+            _ => {}
+        }
+    }
+    fn handle_slash(&mut self, text: &str) -> SlashOutcome {
+        let mut parts = text.trim().splitn(2, char::is_whitespace);
+        let cmd = parts.next().unwrap_or("").to_lowercase();
+        let rest = parts.next().unwrap_or("").trim().to_string();
+        match cmd.as_str() {
+            "/plan" | "/agent" | "/yolo" => {
+                let m = &cmd[1..];
+                self.change_mode(m);
+                if let Some(sid) = self.current_session.clone() {
+                    if let Some(s) = self.session_store.get_mut(&sid) {
+                        s.mode = m.to_string();
+                    }
+                    self.session_store.save(&self.root);
+                }
+                if rest.is_empty() {
+                    SlashOutcome::Handled
+                } else {
+                    SlashOutcome::Send(rest)
+                }
+            }
+            "/mode" => {
+                if rest.is_empty() {
+                    self.chat.push(ChatItem {
+                        kind: ChatKind::Info,
+                        text: format!("Mode: {} (use /mode plan|agent|yolo)", self.mode),
+                    });
+                } else if matches!(rest.as_str(), "plan" | "agent" | "yolo") {
+                    self.change_mode(&rest);
+                } else {
+                    self.error = "Unknown mode. Use plan, agent, or yolo.".into();
+                }
+                SlashOutcome::Handled
+            }
+            "/theme" => {
+                if rest.is_empty() {
+                    let all = theme::all();
+                    let cur = all.iter().position(|t| t.id == self.theme_id).unwrap_or(0);
+                    let next = all[(cur + 1) % all.len()];
+                    self.pending_theme = Some(next.id.to_string());
+                    self.status = format!("Theme: {}", next.name);
+                } else {
+                    let q = rest.to_lowercase();
+                    match theme::all()
+                        .into_iter()
+                        .find(|t| t.id == q || t.name.to_lowercase().contains(&q))
+                    {
+                        Some(t) => {
+                            self.pending_theme = Some(t.id.to_string());
+                            self.status = format!("Theme: {}", t.name);
+                        }
+                        None => {
+                            self.error = format!(
+                                "Unknown theme '{}' — available: {}",
+                                rest,
+                                theme::all()
+                                    .iter()
+                                    .map(|t| t.name)
+                                    .collect::<Vec<_>>()
+                                    .join(", ")
+                            )
+                        }
+                    }
+                }
+                SlashOutcome::Handled
+            }
+            "/model" => {
+                if rest.is_empty() {
+                    self.chat.push(ChatItem {
+                        kind: ChatKind::Info,
+                        text: format!("Model: {}", self.model),
+                    });
+                } else {
+                    self.model = rest.clone();
+                    self.save_settings();
+                    self.chat.push(ChatItem {
+                        kind: ChatKind::Info,
+                        text: format!("Model set to {}", rest),
+                    });
+                }
+                SlashOutcome::Handled
+            }
+            "/clear" => {
+                self.new_chat();
+                SlashOutcome::Handled
+            }
+            "/compact" => {
+                if let Some(sid) = self.current_session.clone() {
+                    if let Some((removed, kept)) = self.session_store.compact(&self.root, &sid, 4) {
+                        if removed > 0 {
+                            self.reload_session_view(&sid);
+                            self.chat.push(ChatItem {
+                                kind: ChatKind::Info,
+                                text: format!(
+                                    "Compacted {} message(s) into a rolling summary; kept {}.",
+                                    removed, kept
+                                ),
+                            });
+                            self.refresh_sessions();
+                            self.status = "Conversation compacted.".into();
+                        } else {
+                            self.chat.push(ChatItem {
+                                kind: ChatKind::Info,
+                                text: "Nothing to compact yet (history is already short).".into(),
+                            });
+                        }
+                    }
+                } else {
+                    self.chat.push(ChatItem {
+                        kind: ChatKind::Info,
+                        text: "No conversation to compact.".into(),
+                    });
+                }
+                SlashOutcome::Handled
+            }
+            "/artifacts" => {
+                self.view = View::Artifacts;
+                self.refresh_artifacts();
+                SlashOutcome::Handled
+            }
+            "/agents" => {
+                self.view = View::Sessions;
+                self.refresh_sessions();
+                SlashOutcome::Handled
+            }
+            "/cockpit" => {
+                self.view = View::Cockpit;
+                self.refresh_audit();
+                self.refresh_checkpoints();
+                SlashOutcome::Handled
+            }
+            "/help" => {
+                self.chat.push(ChatItem {
+                    kind: ChatKind::Info,
+                    text: "Slash commands: /plan [prompt], /agent [prompt], /yolo [prompt], /mode [plan|agent|yolo], /theme [name], /model <id>, /compact, /clear, /artifacts, /agents, /cockpit, /help. Use @path to attach files to a message. Ctrl+K search palette, Ctrl+P files, Ctrl+Shift+P commands.".into(),
+                });
+                SlashOutcome::Handled
+            }
+            _ => {
+                self.chat.push(ChatItem {
+                    kind: ChatKind::Info,
+                    text: format!("Unknown command {}. Try /help.", cmd),
+                });
+                SlashOutcome::Handled
+            }
+        }
     }
     fn refresh_git(&mut self) {
         self.git = workspace::git_status(&self.root);
@@ -419,6 +1109,9 @@ impl App {
                 self.mode = m.to_string();
             }
         }
+        if let Some(t) = settings.get("theme").and_then(|v| v.as_str()) {
+            self.pending_theme = Some(t.to_string());
+        }
         let _ = memory::migrate_scope("project", &self.root, false);
         self.tabs.clear();
         self.active_tab = 0;
@@ -427,12 +1120,19 @@ impl App {
         self.pending_approval = None;
         self.active_run = None;
         self.git_diff_text.clear();
+        self.viewing_artifact = None;
+        self.palette = None;
+        self.attachments.clear();
+        self.hunk_sel.clear();
         self.refresh_tree();
         self.refresh_git();
         self.refresh_stages();
         self.refresh_memory();
         self.refresh_sessions();
         self.refresh_audit();
+        self.refresh_artifacts();
+        self.refresh_checkpoints();
+        self.refresh_subagents();
         let (threshold, _) = self.task_store.get_budget();
         self.budget_input = if threshold > 0 {
             threshold.to_string()
@@ -539,12 +1239,18 @@ impl App {
         if self.running {
             return;
         }
-        let text = self.input.trim().to_string();
+        let mut text = self.input.trim().to_string();
         if text.is_empty() {
             return;
         }
         self.input.clear();
         self.error.clear();
+        if text.starts_with('/') {
+            match self.handle_slash(&text) {
+                SlashOutcome::Handled => return,
+                SlashOutcome::Send(rest) => text = rest,
+            }
+        }
         // ensure a session exists
         let sid = match self
             .current_session
@@ -584,19 +1290,54 @@ impl App {
             kind: ChatKind::User,
             text: text.clone(),
         });
-        let snapshot = self
-            .active_tab()
-            .map(|t| json!({ "filePath": t.path, "content": t.content }));
+        // attachments: explicit chips + @path mentions
+        let mut attachments: Vec<(String, String)> = Vec::new();
+        for path in self.attachments.clone() {
+            if let Ok(content) = workspace::read_file(&self.root, &path) {
+                attachments.push((path, cap_str(&content, 20_000)));
+            }
+        }
+        for (path, content) in context::resolve_mentions(&self.root, &text) {
+            if !attachments.iter().any(|(p, _)| p == &path) {
+                attachments.push((path, content));
+            }
+        }
+        let mut snapshot_obj = serde_json::Map::new();
+        if let Some(tab) = self.tabs.get(self.active_tab) {
+            snapshot_obj.insert("filePath".into(), json!(tab.path));
+            snapshot_obj.insert("content".into(), json!(tab.content));
+        }
+        if !attachments.is_empty() {
+            snapshot_obj.insert(
+                "attachments".into(),
+                json!(attachments
+                    .iter()
+                    .map(|(p, c)| json!({ "path": p, "content": c }))
+                    .collect::<Vec<_>>()),
+            );
+            self.chat.push(ChatItem {
+                kind: ChatKind::Info,
+                text: format!(
+                    "Attached: {}",
+                    attachments
+                        .iter()
+                        .map(|(p, _)| p.clone())
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                ),
+            });
+        }
+        let snapshot = if snapshot_obj.is_empty() {
+            None
+        } else {
+            Some(Value::Object(snapshot_obj))
+        };
+        self.attachments.clear();
         let git = Some(self.git.clone());
         let run_id = format!("run-{}", base36(now_ms() as u64));
         let mode = self.mode.clone();
         self.spawn_agent(text, mode, history, snapshot, git, run_id, Some(sid), None);
     }
-
-    fn active_tab(&self) -> Option<&Tab> {
-        self.tabs.get(self.active_tab)
-    }
-
     #[allow(clippy::too_many_arguments)]
     fn spawn_agent(
         &mut self,
@@ -689,6 +1430,10 @@ impl App {
                     run_id: &run_thread,
                     max_turns,
                     cancel: cancel_thread,
+                    depth: 0,
+                    extra_system: None,
+                    allowed_tools: None,
+                    allow_subagents: true,
                 },
                 &prompt,
                 &history,
@@ -742,7 +1487,23 @@ impl App {
         }
         for m in msgs {
             match m {
-                GuiMsg::Approval(req) => self.pending_approval = Some(req),
+                GuiMsg::Approval(req) => {
+                    self.refresh_stages();
+                    let n = req
+                        .stage_id
+                        .as_ref()
+                        .and_then(|sid| {
+                            self.stages
+                                .iter()
+                                .find(|s| s["id"].as_str() == Some(sid.as_str()))
+                        })
+                        .and_then(|s| s["hunks"].as_array())
+                        .map(|a| a.len())
+                        .unwrap_or(0);
+                    self.hunk_sel = vec![true; n];
+                    self.pending_approval = Some(req);
+                    ctx.request_repaint();
+                }
                 GuiMsg::Event(ev) => self.on_agent_event(ev),
             }
         }
@@ -819,6 +1580,7 @@ impl App {
                 self.refresh_tree();
                 self.refresh_git();
                 self.refresh_stages();
+                self.refresh_checkpoints();
             }
             AgentEvent::EditRejected { path } => {
                 self.chat.push(ChatItem {
@@ -892,6 +1654,38 @@ impl App {
                         self.refresh_audit();
                     }
                 }
+                if !text.trim().is_empty() {
+                    let title_src = self
+                        .chat
+                        .iter()
+                        .rev()
+                        .find(|c| c.kind == ChatKind::User)
+                        .map(|c| c.text.clone())
+                        .unwrap_or_else(|| "Run".into());
+                    let title = format!(
+                        "Run summary: {}",
+                        cap_str(title_src.lines().next().unwrap_or("Run"), 80)
+                    );
+                    let (run_id, session_id, task_id) = match &self.active_run {
+                        Some(a) => (
+                            Some(a.run_id.clone()),
+                            a.session_id.clone(),
+                            a.task_id.clone(),
+                        ),
+                        None => (None, None, None),
+                    };
+                    let _ = artifacts::create(
+                        &self.root,
+                        "walkthrough",
+                        &title,
+                        &text,
+                        run_id.as_deref(),
+                        task_id.as_deref(),
+                        session_id.as_deref(),
+                        "auto-summary",
+                    );
+                }
+                self.refresh_artifacts();
                 self.refresh_sessions();
                 self.finish_run(Some(true));
             }
@@ -957,6 +1751,7 @@ impl App {
         self.active_run = None;
         self.refresh_stages();
         self.refresh_git();
+        self.refresh_checkpoints();
         let paused = if let Some(last) = self.chat.last() {
             last.kind == ChatKind::Error && last.text.contains("provider")
         } else {
@@ -1219,17 +2014,17 @@ impl App {
         let mut shown = 0usize;
         egui::ScrollArea::horizontal().id_salt("diff-scroll").max_height(220.0).show(ui, |ui| {
             for h in &hunks {
-                ui.monospace(RichText::new(format!("@@ -{} +{} @@", h.old_start, h.new_start)).color(DIM));
+                ui.monospace(RichText::new(format!("@@ -{} +{} @@", h.old_start, h.new_start)).color(theme::dim()));
                 for l in &h.lines {
                     if shown >= 300 {
-                        ui.monospace(RichText::new("… diff truncated in the preview (apply/reject still uses the full stage)").color(DIM));
+                        ui.monospace(RichText::new("… diff truncated in the preview (apply/reject still uses the full stage)").color(theme::dim()));
                         return;
                     }
                     shown += 1;
                     let color = match l.t {
-                        '+' => OK_COLOR,
-                        '-' => ERR_COLOR,
-                        _ => DIM,
+                        '+' => theme::ok(),
+                        '-' => theme::err(),
+                        _ => theme::dim(),
                     };
                     ui.monospace(RichText::new(format!("{}{}", l.t, l.text)).color(color));
                 }
@@ -1247,7 +2042,7 @@ impl App {
                     RichText::new("Command Code")
                         .strong()
                         .size(16.0)
-                        .color(ACCENT),
+                        .color(theme::accent()),
                 );
                 ui.separator();
                 let ws = workspace::project_name(&self.root);
@@ -1267,7 +2062,7 @@ impl App {
                 if let Some(dir) = picked {
                     self.open_workspace(&dir);
                 }
-                ui.label(RichText::new(self.active_status()).color(DIM));
+                ui.label(RichText::new(self.active_status()).color(theme::dim()));
                 ui.separator();
                 for m in ["plan", "agent", "yolo"] {
                     let label = match m {
@@ -1284,8 +2079,7 @@ impl App {
                         })
                         .clicked()
                     {
-                        self.mode = m.to_string();
-                        self.save_settings();
+                        self.change_mode(m);
                     }
                 }
                 ui.separator();
@@ -1305,8 +2099,23 @@ impl App {
                     self.model = model;
                     self.save_settings();
                 }
+                let mut theme_pick = self.theme_id.clone();
+                egui::ComboBox::from_id_salt("theme_combo")
+                    .width(150.0)
+                    .selected_text(theme::find(&self.theme_id).name)
+                    .show_ui(ui, |ui| {
+                        for t in theme::all() {
+                            ui.selectable_value(&mut theme_pick, t.id.to_string(), t.name);
+                        }
+                    });
+                if theme_pick != self.theme_id {
+                    self.pending_theme = Some(theme_pick);
+                }
                 ui.separator();
-                ui.label(RichText::new(format!("provider: {}", self.provider_name())).color(DIM));
+                ui.label(
+                    RichText::new(format!("provider: {}", self.provider_name()))
+                        .color(theme::dim()),
+                );
                 ui.separator();
                 if ui.button("New chat").clicked() {
                     self.new_chat();
@@ -1320,7 +2129,10 @@ impl App {
                 if self.running {
                     ui.separator();
                     ui.spinner();
-                    if ui.button(RichText::new("Stop").color(ERR_COLOR)).clicked() {
+                    if ui
+                        .button(RichText::new("Stop").color(theme::err()))
+                        .clicked()
+                    {
                         self.request_cancel();
                     }
                 }
@@ -1335,7 +2147,7 @@ impl App {
             ui.horizontal_wrapped(|ui| {
                 ui.label(
                     RichText::new(format!("ws: {}", self.root))
-                        .color(DIM)
+                        .color(theme::dim())
                         .size(11.0),
                 );
                 // git summary
@@ -1347,7 +2159,7 @@ impl App {
                 {
                     ui.label(
                         RichText::new("git: unavailable")
-                            .color(WARN_COLOR)
+                            .color(theme::warn())
                             .size(11.0),
                     );
                 } else if self
@@ -1371,23 +2183,27 @@ impl App {
                                 .unwrap_or("?"),
                             n
                         ))
-                        .color(DIM)
+                        .color(theme::dim())
                         .size(11.0),
                     );
                 } else {
-                    ui.label(RichText::new("git: not a repository").color(DIM).size(11.0));
+                    ui.label(
+                        RichText::new("git: not a repository")
+                            .color(theme::dim())
+                            .size(11.0),
+                    );
                 }
                 ui.separator();
                 if let Some(active) = &self.active_run {
                     ui.label(
                         RichText::new(format!("run: {}", active.run_id))
-                            .color(ACCENT)
+                            .color(theme::accent())
                             .size(11.0),
                     );
                 } else if self.pending_approval.is_some() {
                     ui.label(
                         RichText::new("approval waiting")
-                            .color(WARN_COLOR)
+                            .color(theme::warn())
                             .size(11.0),
                     );
                 }
@@ -1413,7 +2229,7 @@ impl App {
                         "tasks: {} ready · {} running · {} blocked · {} done · {} failed",
                         ready, running_t, blocked, done, failed
                     ))
-                    .color(DIM)
+                    .color(theme::dim())
                     .size(11.0),
                 );
                 ui.separator();
@@ -1429,7 +2245,11 @@ impl App {
                     }
                 );
                 let over = threshold > 0 && total >= threshold as f64;
-                let color = if over && !confirmed { ERR_COLOR } else { DIM };
+                let color = if over && !confirmed {
+                    theme::err()
+                } else {
+                    theme::dim()
+                };
                 ui.label(RichText::new(usage_txt).color(color).size(11.0));
                 if over
                     && !confirmed
@@ -1455,7 +2275,7 @@ impl App {
                                 .and_then(|v| v.as_f64())
                                 .unwrap_or(0.0)
                         ))
-                        .color(DIM)
+                        .color(theme::dim())
                         .size(11.0),
                     );
                 }
@@ -1463,7 +2283,7 @@ impl App {
                     ui.separator();
                     ui.label(
                         RichText::new(cap_str(&self.error, 140))
-                            .color(ERR_COLOR)
+                            .color(theme::err())
                             .size(11.0),
                     );
                     if ui.button(RichText::new("dismiss").size(11.0)).clicked() {
@@ -1501,6 +2321,13 @@ impl App {
                             if v == View::Cockpit {
                                 self.refresh_audit();
                             }
+                            if v == View::Artifacts {
+                                self.refresh_artifacts();
+                                self.viewing_artifact = None;
+                            }
+                            if v == View::Sessions {
+                                self.refresh_sessions();
+                            }
                         }
                         ui.add_space(2.0);
                     }
@@ -1509,15 +2336,15 @@ impl App {
                 ui.separator();
                 ui.add_space(6.0);
                 ui.vertical_centered(|ui| {
-                    ui.label(RichText::new("mode").size(10.0).color(DIM));
+                    ui.label(RichText::new("mode").size(10.0).color(theme::dim()));
                     ui.label(
                         RichText::new(self.mode.to_uppercase())
                             .size(13.0)
                             .strong()
                             .color(if self.mode == "yolo" {
-                                WARN_COLOR
+                                theme::warn()
                             } else {
-                                ACCENT
+                                theme::accent()
                             }),
                     );
                     ui.add_space(8.0);
@@ -1525,7 +2352,7 @@ impl App {
                         ui.label(
                             RichText::new("approval\nneeded")
                                 .size(11.0)
-                                .color(WARN_COLOR),
+                                .color(theme::warn()),
                         );
                     }
                 });
@@ -1533,7 +2360,7 @@ impl App {
     }
 
     fn sidebar(&mut self, ui: &mut egui::Ui) {
-        if self.view == View::Cockpit {
+        if self.view == View::Cockpit || self.view == View::Artifacts {
             return;
         }
         egui::Panel::left("sidebar")
@@ -1549,6 +2376,7 @@ impl App {
                     View::Memory => self.memory_ui(ui),
                     View::Settings => self.settings_ui(ui),
                     View::Cockpit => {}
+                    View::Artifacts => {}
                 }
             });
     }
@@ -1560,7 +2388,7 @@ impl App {
                 self.refresh_tree();
             }
         });
-        ui.label(RichText::new(&self.root).size(11.0).color(DIM));
+        ui.label(RichText::new(&self.root).size(11.0).color(theme::dim()));
         ui.separator();
         let tree = self
             .tree
@@ -1572,7 +2400,7 @@ impl App {
             .auto_shrink([false, false])
             .show(ui, |ui| {
                 if tree.is_empty() {
-                    ui.label(RichText::new("No files in this workspace.").color(DIM));
+                    ui.label(RichText::new("No files in this workspace.").color(theme::dim()));
                 } else {
                     App::draw_tree(ui, &tree, self);
                 }
@@ -1584,7 +2412,7 @@ impl App {
                 {
                     ui.label(
                         RichText::new("Tree truncated (bounded to 4000 nodes).")
-                            .color(WARN_COLOR)
+                            .color(theme::warn())
                             .size(11.0),
                     );
                 }
@@ -1642,7 +2470,9 @@ impl App {
                         }
                     }
                     if self.search_results.is_empty() {
-                        ui.label(RichText::new("No content matches (bounded scan).").color(DIM));
+                        ui.label(
+                            RichText::new("No content matches (bounded scan).").color(theme::dim()),
+                        );
                     }
                 } else {
                     for f in self.search_files.clone() {
@@ -1651,7 +2481,9 @@ impl App {
                         }
                     }
                     if self.search_files.is_empty() {
-                        ui.label(RichText::new("No file matches (bounded scan).").color(DIM));
+                        ui.label(
+                            RichText::new("No file matches (bounded scan).").color(theme::dim()),
+                        );
                     }
                 }
             });
@@ -1677,14 +2509,14 @@ impl App {
                         .and_then(|e| e.as_str())
                         .unwrap_or("git unavailable"),
                 )
-                .color(WARN_COLOR),
+                .color(theme::warn()),
             );
             ui.label(
                 RichText::new(
                     "The workspace is not assumed clean or dirty while git is unavailable.",
                 )
                 .size(11.0)
-                .color(DIM),
+                .color(theme::dim()),
             );
             return;
         }
@@ -1694,7 +2526,7 @@ impl App {
             .and_then(|v| v.as_bool())
             .unwrap_or(false)
         {
-            ui.label(RichText::new("Not a git repository.").color(DIM));
+            ui.label(RichText::new("Not a git repository.").color(theme::dim()));
             return;
         }
         ui.label(format!(
@@ -1715,7 +2547,7 @@ impl App {
                     .cloned()
                     .unwrap_or_default();
                 if files.is_empty() {
-                    ui.label(RichText::new("Working tree clean.").color(OK_COLOR));
+                    ui.label(RichText::new("Working tree clean.").color(theme::ok()));
                 }
                 for f in files {
                     let code = f["code"].as_str().unwrap_or("").to_string();
@@ -1724,7 +2556,7 @@ impl App {
                         ui.label(
                             RichText::new(format!("{:>2}", code))
                                 .monospace()
-                                .color(WARN_COLOR),
+                                .color(theme::warn()),
                         );
                         if ui.selectable_label(false, &path).clicked() {
                             self.open_file(&path);
@@ -1759,13 +2591,13 @@ impl App {
                         .show(ui, |ui| {
                             for line in self.git_diff_text.lines().take(600) {
                                 let color = if line.starts_with('+') && !line.starts_with("+++") {
-                                    OK_COLOR
+                                    theme::ok()
                                 } else if line.starts_with('-') && !line.starts_with("---") {
-                                    ERR_COLOR
+                                    theme::err()
                                 } else if line.starts_with("@@") {
-                                    ACCENT
+                                    theme::accent()
                                 } else {
-                                    DIM
+                                    theme::dim()
                                 };
                                 ui.monospace(RichText::new(line).color(color));
                             }
@@ -1779,7 +2611,11 @@ impl App {
                     .cloned()
                     .unwrap_or_default();
                 if !commits.is_empty() {
-                    ui.label(RichText::new("Recent commits").size(11.0).color(DIM));
+                    ui.label(
+                        RichText::new("Recent commits")
+                            .size(11.0)
+                            .color(theme::dim()),
+                    );
                     for c in commits {
                         ui.label(
                             RichText::new(format!(
@@ -1788,7 +2624,7 @@ impl App {
                                 cap_str(c["subject"].as_str().unwrap_or(""), 60)
                             ))
                             .size(11.0)
-                            .color(DIM),
+                            .color(theme::dim()),
                         );
                     }
                 }
@@ -1797,26 +2633,41 @@ impl App {
 
     fn sessions_ui(&mut self, ui: &mut egui::Ui) {
         ui.horizontal(|ui| {
-            ui.heading("Sessions");
+            ui.heading("Agents");
             if ui.button("+ New").clicked() {
                 self.new_chat();
             }
+            if ui.button("⟳").on_hover_text("Refresh").clicked() {
+                self.refresh_sessions();
+            }
         });
+        ui.label(
+            RichText::new("Conversations are agent sessions. Fork branches a conversation; the active run is marked. Ctrl+K searches conversations, files and commands.")
+                .size(10.0)
+                .color(theme::dim()),
+        );
         ui.separator();
         let now = now_ms();
+        let active_sid = self.active_run.as_ref().and_then(|a| a.session_id.clone());
         let mut action: Option<(String, String)> = None;
         egui::ScrollArea::vertical()
             .auto_shrink([false, false])
             .show(ui, |ui| {
                 if self.sessions.is_empty() {
                     ui.label(
-                        RichText::new("No sessions yet — send a message to create one.").color(DIM),
+                        RichText::new("No sessions yet — send a message to create one.")
+                            .color(theme::dim()),
                     );
                 }
                 for s in self.sessions.clone() {
                     let id = s["id"].as_str().unwrap_or("").to_string();
                     let title = s["title"].as_str().unwrap_or("Untitled").to_string();
                     let mode = s["mode"].as_str().unwrap_or("").to_string();
+                    let model = s["model"].as_str().unwrap_or("").to_string();
+                    let msgs = s["msgCount"].as_u64().unwrap_or(0);
+                    let pinned = s["pinned"].as_bool().unwrap_or(false);
+                    let has_summary = s["hasSummary"].as_bool().unwrap_or(false);
+                    let parent = s["parentId"].as_str().unwrap_or("");
                     let updated = s["updatedAt"].as_i64().unwrap_or(0);
                     let age = {
                         let mins = ((now - updated) / 60_000).max(0);
@@ -1829,29 +2680,92 @@ impl App {
                         }
                     };
                     let selected = self.current_session.as_deref() == Some(id.as_str());
-                    ui.horizontal_wrapped(|ui| {
-                        if ui
-                            .selectable_label(
-                                selected,
-                                format!("{}  · {}  · {}", cap_str(&title, 46), mode, age),
-                            )
-                            .clicked()
-                        {
-                            action = Some(("load".into(), id.clone()));
-                        }
-                        if ui
-                            .small_button("×")
-                            .on_hover_text("Delete session")
-                            .clicked()
-                        {
-                            action = Some(("delete".into(), id.clone()));
-                        }
+                    let running = active_sid.as_deref() == Some(id.as_str());
+                    ui.group(|ui| {
+                        ui.horizontal_wrapped(|ui| {
+                            if running {
+                                ui.label(
+                                    RichText::new("● running")
+                                        .size(11.0)
+                                        .color(theme::ok())
+                                        .strong(),
+                                );
+                            }
+                            if pinned {
+                                ui.label(RichText::new("★").color(theme::warn()));
+                            }
+                            ui.label(RichText::new(cap_str(&title, 60)).strong().color(
+                                if selected {
+                                    theme::accent()
+                                } else {
+                                    theme::text()
+                                },
+                            ));
+                        });
+                        ui.label(
+                            RichText::new(format!(
+                                "{} · {} · {} msg{} · {}{}{}",
+                                mode,
+                                if model.is_empty() {
+                                    "default model"
+                                } else {
+                                    model.as_str()
+                                },
+                                msgs,
+                                if msgs == 1 { "" } else { "s" },
+                                age,
+                                if has_summary { " · compacted" } else { "" },
+                                if parent.is_empty() {
+                                    String::new()
+                                } else {
+                                    format!(" · fork of {}", cap_str(parent, 14))
+                                },
+                            ))
+                            .size(10.0)
+                            .color(theme::dim()),
+                        );
+                        ui.horizontal(|ui| {
+                            if ui.button("Open").clicked() {
+                                action = Some(("load".into(), id.clone()));
+                            }
+                            if ui
+                                .button("Fork")
+                                .on_hover_text("Branch this conversation into a new session")
+                                .clicked()
+                            {
+                                action = Some(("fork".into(), id.clone()));
+                            }
+                            if ui.button(if pinned { "Unpin" } else { "Pin" }).clicked() {
+                                action = Some(("pin".into(), id.clone()));
+                            }
+                            if ui.button("Delete").clicked() {
+                                action = Some(("delete".into(), id.clone()));
+                            }
+                        });
                     });
                 }
             });
         if let Some((kind, id)) = action {
             match kind.as_str() {
                 "load" => self.load_session(&id),
+                "fork" => {
+                    if let Some(f) = self.session_store.fork(&self.root, &id) {
+                        self.refresh_sessions();
+                        self.status = format!("Forked conversation → {}", f.title);
+                        self.load_session(&f.id);
+                    }
+                }
+                "pin" => {
+                    let cur = self
+                        .sessions
+                        .iter()
+                        .find(|s| s["id"].as_str() == Some(id.as_str()))
+                        .and_then(|s| s["pinned"].as_bool())
+                        .unwrap_or(false);
+                    self.session_store.set_pinned(&id, !cur);
+                    self.session_store.save(&self.root);
+                    self.refresh_sessions();
+                }
                 "delete" => {
                     self.session_store.remove(&id);
                     self.session_store.save(&self.root);
@@ -1866,7 +2780,6 @@ impl App {
             }
         }
     }
-
     fn memory_ui(&mut self, ui: &mut egui::Ui) {
         ui.horizontal(|ui| {
             ui.heading("Memory");
@@ -1879,7 +2792,7 @@ impl App {
                 "Approved records only. Candidates and raw previews are not sent to the model.",
             )
             .size(11.0)
-            .color(DIM),
+            .color(theme::dim()),
         );
         ui.separator();
         // add memory
@@ -1943,7 +2856,11 @@ impl App {
         });
         if !self.memory_results.is_empty() {
             ui.separator();
-            ui.label(RichText::new("Search results").size(11.0).color(DIM));
+            ui.label(
+                RichText::new("Search results")
+                    .size(11.0)
+                    .color(theme::dim()),
+            );
             for m in self.memory_results.clone() {
                 ui.label(
                     RichText::new(format!(
@@ -1964,7 +2881,7 @@ impl App {
             .id_salt("mem-list")
             .show(ui, |ui| {
                 if self.memory_items.is_empty() {
-                    ui.label(RichText::new("No memory records yet.").color(DIM));
+                    ui.label(RichText::new("No memory records yet.").color(theme::dim()));
                 }
                 for m in self.memory_items.clone() {
                     let id = m["id"].as_str().unwrap_or("").to_string();
@@ -1978,9 +2895,9 @@ impl App {
                             ui.label(
                                 RichText::new(format!("{} · {}", scope, mtype))
                                     .size(11.0)
-                                    .color(ACCENT),
+                                    .color(theme::accent()),
                             );
-                            ui.label(RichText::new(id.clone()).size(10.0).color(DIM));
+                            ui.label(RichText::new(id.clone()).size(10.0).color(theme::dim()));
                         });
                         ui.label(text);
                         ui.horizontal(|ui| {
@@ -2012,7 +2929,7 @@ impl App {
         ui.separator();
         ui.label(
             RichText::new(format!("Pending candidates ({})", self.candidates.len()))
-                .color(DIM)
+                .color(theme::dim())
                 .size(12.0),
         );
         ui.horizontal(|ui| {
@@ -2101,9 +3018,9 @@ impl App {
             ui.horizontal(|ui| {
                 ui.label(
                     RichText::new(if configured { "●" } else { "○" }).color(if configured {
-                        OK_COLOR
+                        theme::ok()
                     } else {
-                        WARN_COLOR
+                        theme::warn()
                     }),
                 );
                 ui.label(format!(
@@ -2118,10 +3035,10 @@ impl App {
                     p["destination"].as_str().unwrap_or("")
                 ))
                 .size(10.0)
-                .color(DIM),
+                .color(theme::dim()),
             );
         }
-        ui.label(RichText::new("Keys are read from the environment or ~/.commandcode/auth.json and are never shown or stored by this app.").size(10.0).color(DIM));
+        ui.label(RichText::new("Keys are read from the environment or ~/.commandcode/auth.json and are never shown or stored by this app.").size(10.0).color(theme::dim()));
         ui.separator();
         ui.label(RichText::new("Model").strong());
         ui.add(egui::TextEdit::singleline(&mut self.model).desired_width(f32::INFINITY));
@@ -2132,7 +3049,7 @@ impl App {
         if self.models_rx.is_some() {
             ui.label(
                 RichText::new("Loading models from the provider…")
-                    .color(DIM)
+                    .color(theme::dim())
                     .size(11.0),
             );
         } else if ui.button("Load models from Command Code API").clicked() {
@@ -2143,6 +3060,15 @@ impl App {
             });
         }
         ui.separator();
+        ui.separator();
+        ui.label(RichText::new("Theme").strong());
+        for t in theme::all() {
+            if ui.selectable_label(self.theme_id == t.id, t.name).clicked() {
+                self.pending_theme = Some(t.id.to_string());
+            }
+        }
+        ui.separator();
+        ui.label(RichText::new("Agent").strong());
         ui.label(RichText::new("Agent").strong());
         let mut turns_text = self.max_turns.to_string();
         ui.horizontal(|ui| {
@@ -2156,7 +3082,7 @@ impl App {
                 }
             }
         });
-        ui.label(RichText::new("Plan mode never edits or runs shell. Agent mode asks before edits and shell commands. YOLO applies edits and commands immediately.").size(10.0).color(DIM));
+        ui.label(RichText::new("Plan mode never edits or runs shell. Agent mode asks before edits and shell commands. YOLO applies edits and commands immediately.").size(10.0).color(theme::dim()));
         ui.separator();
         ui.label(RichText::new("Usage budget").strong());
         ui.horizontal(|ui| {
@@ -2193,6 +3119,41 @@ impl App {
             }
         });
         ui.separator();
+        ui.label(RichText::new("Custom subagents").strong());
+        ui.label(
+            RichText::new("Discovered from .agents/agents/<name>.md in the workspace and ~/.gemini/config/agents/. The agent delegates with invoke_subagent.")
+                .size(10.0)
+                .color(theme::dim()),
+        );
+        if self.subagents.is_empty() {
+            ui.label(
+                RichText::new("None found. Add .agents/agents/<name>.md with YAML frontmatter (name, description, tools) and a Markdown prompt body.")
+                    .size(10.0)
+                    .color(theme::dim()),
+            );
+        }
+        for s in self.subagents.clone() {
+            ui.horizontal_wrapped(|ui| {
+                ui.label(
+                    RichText::new(s["name"].as_str().unwrap_or(""))
+                        .monospace()
+                        .color(theme::accent())
+                        .size(11.0),
+                );
+                ui.label(
+                    RichText::new(format!("[{}]", s["origin"].as_str().unwrap_or("")))
+                        .size(10.0)
+                        .color(theme::dim()),
+                );
+                ui.label(
+                    RichText::new(cap_str(s["description"].as_str().unwrap_or(""), 70)).size(10.0),
+                );
+            });
+        }
+        if ui.button("Refresh subagents").clicked() {
+            self.refresh_subagents();
+        }
+        ui.separator();
         ui.label(RichText::new("Data files (under the workspace)").strong());
         for name in [
             "sessions.json",
@@ -2209,14 +3170,18 @@ impl App {
             ui.label(
                 RichText::new(format!("{} {}", if p.exists() { "●" } else { "○" }, name))
                     .size(11.0)
-                    .color(if p.exists() { DIM } else { WARN_COLOR }),
+                    .color(if p.exists() {
+                        theme::dim()
+                    } else {
+                        theme::warn()
+                    }),
             );
         }
         ui.separator();
         ui.label(
             RichText::new(format!("Workspace: {}", self.root))
                 .size(11.0)
-                .color(DIM),
+                .color(theme::dim()),
         );
         if ui.button("Switch workspace…").clicked() {
             if let Some(dir) = rfd::FileDialog::new()
@@ -2233,10 +3198,138 @@ impl App {
     fn central(&mut self, ui: &mut egui::Ui) {
         egui::CentralPanel::default().show(ui, |ui| match self.view {
             View::Cockpit => self.cockpit_ui(ui),
+            View::Artifacts => self.artifacts_ui(ui),
             _ => self.editor_ui(ui),
         });
     }
 
+    fn artifacts_ui(&mut self, ui: &mut egui::Ui) {
+        ui.horizontal(|ui| {
+            ui.heading("Artifacts");
+            if ui.button("⟳").on_hover_text("Refresh").clicked() {
+                self.refresh_artifacts();
+            }
+            if self.viewing_artifact.is_some() && ui.button("← Back to list").clicked() {
+                self.viewing_artifact = None;
+            }
+        });
+        ui.label(
+            RichText::new("Reviewable deliverables saved by the agent (implementation plans, walkthroughs, notes). A run-summary artifact is created when a run finishes; the agent can also create plans with write_artifact.")
+                .size(10.0)
+                .color(theme::dim()),
+        );
+        ui.separator();
+        if let Some(id) = self.viewing_artifact.clone() {
+            if let Some(a) = artifacts::get(&self.root, &id) {
+                let title = a["title"].as_str().unwrap_or("").to_string();
+                let kind = a["kind"].as_str().unwrap_or("note").to_string();
+                let source = a["source"].as_str().unwrap_or("").to_string();
+                let content = a["content"].as_str().unwrap_or("").to_string();
+                let version = a["version"].as_i64().unwrap_or(1);
+                ui.horizontal_wrapped(|ui| {
+                    ui.label(RichText::new(cap_str(&title, 80)).strong().size(16.0));
+                    ui.label(
+                        RichText::new(kind.to_uppercase())
+                            .size(11.0)
+                            .color(theme::accent()),
+                    );
+                    ui.label(
+                        RichText::new(format!(
+                            "v{} · {} · {} chars",
+                            version,
+                            source,
+                            content.chars().count()
+                        ))
+                        .size(10.0)
+                        .color(theme::dim()),
+                    );
+                });
+                ui.horizontal(|ui| {
+                    if ui.button("Copy markdown").clicked() {
+                        ui.ctx().copy_text(content.clone());
+                        self.status = "Artifact copied to clipboard.".into();
+                    }
+                    if ui
+                        .button(RichText::new("Delete").color(theme::err()))
+                        .clicked()
+                        && artifacts::delete(&self.root, &id)
+                    {
+                        self.refresh_artifacts();
+                        self.viewing_artifact = None;
+                        self.status = "Artifact deleted.".into();
+                    }
+                });
+                ui.separator();
+                egui::ScrollArea::vertical()
+                    .auto_shrink([false, false])
+                    .id_salt("artifact-view")
+                    .show(ui, |ui| {
+                        for line in content.lines() {
+                            if let Some(h) = line.strip_prefix("# ") {
+                                ui.label(RichText::new(h).strong().size(16.0).color(theme::text()));
+                            } else if let Some(h) = line.strip_prefix("## ") {
+                                ui.label(
+                                    RichText::new(h).strong().size(14.0).color(theme::accent()),
+                                );
+                            } else {
+                                ui.monospace(RichText::new(line).size(12.0));
+                            }
+                        }
+                    });
+            } else {
+                ui.label(RichText::new("Artifact no longer exists.").color(theme::dim()));
+                self.viewing_artifact = None;
+            }
+        } else {
+            let mut open: Option<String> = None;
+            egui::ScrollArea::vertical()
+                .auto_shrink([false, false])
+                .show(ui, |ui| {
+                    if self.artifacts_list.is_empty() {
+                        ui.label(
+                            RichText::new("No artifacts yet. Run the agent — its final answer becomes a walkthrough artifact, and the agent can save plans with write_artifact.")
+                                .color(theme::dim()),
+                        );
+                    }
+                    for a in self.artifacts_list.clone() {
+                        let id = a["id"].as_str().unwrap_or("").to_string();
+                        let title = a["title"].as_str().unwrap_or("Untitled").to_string();
+                        let kind = a["kind"].as_str().unwrap_or("note").to_string();
+                        let source = a["source"].as_str().unwrap_or("").to_string();
+                        let chars = a["chars"].as_u64().unwrap_or(0);
+                        let run = a["runId"].as_str().unwrap_or("");
+                        let ts = a["updatedAt"].as_i64().unwrap_or(0);
+                        ui.group(|ui| {
+                            ui.horizontal_wrapped(|ui| {
+                                ui.label(RichText::new(kind.to_uppercase()).size(10.0).color(theme::accent()));
+                                ui.label(RichText::new(cap_str(&title, 90)).strong());
+                                ui.label(
+                                    RichText::new(format!(
+                                        "{} · {} chars · {}{}",
+                                        source,
+                                        chars,
+                                        fmt_time(ts),
+                                        if run.is_empty() {
+                                            String::new()
+                                        } else {
+                                            format!(" · run {}", cap_str(run, 16))
+                                        }
+                                    ))
+                                    .size(10.0)
+                                    .color(theme::dim()),
+                                );
+                            });
+                            if ui.button("Open").clicked() {
+                                open = Some(id.clone());
+                            }
+                        });
+                    }
+                });
+            if let Some(id) = open {
+                self.viewing_artifact = Some(id);
+            }
+        }
+    }
     fn editor_ui(&mut self, ui: &mut egui::Ui) {
         // pending stage review cards
         let pending: Vec<Value> = self
@@ -2248,7 +3341,7 @@ impl App {
         if !pending.is_empty() {
             ui.label(
                 RichText::new(format!("Staged edits awaiting review ({})", pending.len()))
-                    .color(WARN_COLOR)
+                    .color(theme::warn())
                     .strong(),
             );
             let mut to_apply: Option<String> = None;
@@ -2271,11 +3364,14 @@ impl App {
                         .default_open(true)
                         .show(ui, |ui| {
                             ui.horizontal(|ui| {
-                                if ui.button(RichText::new("Apply").color(OK_COLOR)).clicked() {
+                                if ui
+                                    .button(RichText::new("Apply").color(theme::ok()))
+                                    .clicked()
+                                {
                                     to_apply = Some(id.clone());
                                 }
                                 if ui
-                                    .button(RichText::new("Reject").color(ERR_COLOR))
+                                    .button(RichText::new("Reject").color(theme::err()))
                                     .clicked()
                                 {
                                     to_reject = Some(id.clone());
@@ -2318,9 +3414,9 @@ impl App {
         if self.tabs.is_empty() {
             ui.add_space(40.0);
             ui.vertical_centered(|ui| {
-                ui.label(RichText::new("No file open").size(20.0).color(DIM));
+                ui.label(RichText::new("No file open").size(20.0).color(theme::dim()));
                 ui.add_space(6.0);
-                ui.label(RichText::new("Pick a file in Explorer or Search. Use the agent panel on the right to ask for changes.").color(DIM));
+                ui.label(RichText::new("Pick a file in Explorer or Search. Use the agent panel on the right to ask for changes.").color(theme::dim()));
             });
             return;
         }
@@ -2365,11 +3461,15 @@ impl App {
         let idx = self.active_tab;
         let dirty = self.tabs[idx].content != self.tabs[idx].original;
         ui.horizontal(|ui| {
-            ui.label(RichText::new(&self.tabs[idx].path).color(DIM).size(11.0));
+            ui.label(
+                RichText::new(&self.tabs[idx].path)
+                    .color(theme::dim())
+                    .size(11.0),
+            );
             if ui
                 .add_enabled(
                     dirty,
-                    egui::Button::new(RichText::new("Save").color(OK_COLOR)),
+                    egui::Button::new(RichText::new("Save").color(theme::ok())),
                 )
                 .on_hover_text("Ctrl+S")
                 .clicked()
@@ -2382,14 +3482,20 @@ impl App {
             if dirty {
                 ui.label(
                     RichText::new("unsaved changes")
-                        .color(WARN_COLOR)
+                        .color(theme::warn())
                         .size(11.0),
                 );
             }
         });
         ui.separator();
         let content_before = self.tabs[idx].content.clone();
+        let path_for_hl = self.tabs[idx].path.clone();
         let tab = &mut self.tabs[idx];
+        let mut layouter =
+            |ui: &egui::Ui, buf: &dyn egui::TextBuffer, wrap_width: f32| -> Arc<egui::Galley> {
+                let job = theme::highlight_job(buf.as_str(), &path_for_hl, wrap_width, 13.0);
+                ui.painter().layout_job(job)
+            };
         egui::ScrollArea::both()
             .id_salt("editor-scroll")
             .auto_shrink([false, false])
@@ -2399,7 +3505,8 @@ impl App {
                         .font(egui::TextStyle::Monospace)
                         .code_editor()
                         .desired_width(f32::INFINITY)
-                        .desired_rows(30),
+                        .desired_rows(30)
+                        .layouter(&mut layouter),
                 );
             });
         // auto-dirty is derived; nothing else needed (content compared above)
@@ -2422,7 +3529,7 @@ impl App {
     fn cockpit_ui(&mut self, ui: &mut egui::Ui) {
         egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
             ui.heading("Cockpit");
-            ui.label(RichText::new("Tasks, runs, usage budget, workflows, audit trail and context snapshots.").color(DIM).size(11.0));
+            ui.label(RichText::new("Tasks, runs, usage budget, workflows, audit trail and context snapshots.").color(theme::dim()).size(11.0));
             ui.add_space(8.0);
 
             /* ---- tasks ---- */
@@ -2447,7 +3554,7 @@ impl App {
                         }
                     }
                 }
-                if ui.button(RichText::new("Run ready").color(OK_COLOR)).on_hover_text("Dispatch the next ready task (serial)").clicked() {
+                if ui.button(RichText::new("Run ready").color(theme::ok())).on_hover_text("Dispatch the next ready task (serial)").clicked() {
                     self.pump_queue();
                 }
             });
@@ -2455,7 +3562,7 @@ impl App {
             let tasks = self.task_store.list_tasks();
             let mut action: Option<(String, String)> = None;
             if tasks.is_empty() {
-                ui.label(RichText::new("No tasks yet. Add a goal above, then Run ready.").color(DIM));
+                ui.label(RichText::new("No tasks yet. Add a goal above, then Run ready.").color(theme::dim()));
             }
             for t in tasks {
                 let id = t["id"].as_str().unwrap_or("").to_string();
@@ -2464,22 +3571,22 @@ impl App {
                 let deps: Vec<String> = t.get("dependencies").and_then(|d| d.as_array()).map(|a| a.iter().filter_map(|x| x.as_str().map(|s| s.to_string())).collect()).unwrap_or_default();
                 let run = t["assignedRunId"].as_str().unwrap_or("");
                 let color = match status.as_str() {
-                    "done" => OK_COLOR,
-                    "failed" | "blocked" => ERR_COLOR,
-                    "running" => ACCENT,
-                    "queued" | "ready" => WARN_COLOR,
-                    _ => DIM,
+                    "done" => theme::ok(),
+                    "failed" | "blocked" => theme::err(),
+                    "running" => theme::accent(),
+                    "queued" | "ready" => theme::warn(),
+                    _ => theme::dim(),
                 };
                 ui.group(|ui| {
                     ui.horizontal_wrapped(|ui| {
-                        ui.label(RichText::new(id.clone()).monospace().size(11.0).color(DIM));
+                        ui.label(RichText::new(id.clone()).monospace().size(11.0).color(theme::dim()));
                         ui.label(RichText::new(status.to_uppercase()).size(11.0).color(color).strong());
                         ui.label(RichText::new(cap_str(&title, 90)).strong());
                         if !deps.is_empty() {
-                            ui.label(RichText::new(format!("deps: {}", deps.join(", "))).size(10.0).color(DIM));
+                            ui.label(RichText::new(format!("deps: {}", deps.join(", "))).size(10.0).color(theme::dim()));
                         }
                         if !run.is_empty() {
-                            ui.label(RichText::new(format!("run: {}", run)).size(10.0).color(DIM));
+                            ui.label(RichText::new(format!("run: {}", run)).size(10.0).color(theme::dim()));
                         }
                     });
                     ui.horizontal(|ui| {
@@ -2544,7 +3651,7 @@ impl App {
             let mut total_prompt = 0.0;
             let mut total_completion = 0.0;
             if runs.is_empty() {
-                ui.label(RichText::new("No runs yet.").color(DIM));
+                ui.label(RichText::new("No runs yet.").color(theme::dim()));
             }
             for r in runs.iter().rev().take(12) {
                 let id = r["id"].as_str().unwrap_or("");
@@ -2558,22 +3665,22 @@ impl App {
                 total_prompt += usage.get("promptTokens").or_else(|| usage.get("prompt_tokens")).and_then(|v| v.as_f64()).unwrap_or(0.0);
                 total_completion += usage.get("completionTokens").or_else(|| usage.get("completion_tokens")).and_then(|v| v.as_f64()).unwrap_or(0.0);
                 let color = match st {
-                    "done" => OK_COLOR,
-                    "failed" | "cancelled" => ERR_COLOR,
-                    "running" | "starting" => ACCENT,
-                    _ => DIM,
+                    "done" => theme::ok(),
+                    "failed" | "cancelled" => theme::err(),
+                    "running" | "starting" => theme::accent(),
+                    _ => theme::dim(),
                 };
                 ui.horizontal_wrapped(|ui| {
-                    ui.label(RichText::new(id).monospace().size(11.0).color(DIM));
+                    ui.label(RichText::new(id).monospace().size(11.0).color(theme::dim()));
                     ui.label(RichText::new(st).size(11.0).color(color).strong());
-                    ui.label(RichText::new(format!("{} · {} · {}", tid, engine, mode)).size(11.0).color(DIM));
-                    ui.label(RichText::new(format!("{} tokens", tokens)).size(11.0).color(DIM));
+                    ui.label(RichText::new(format!("{} · {} · {}", tid, engine, mode)).size(11.0).color(theme::dim()));
+                    ui.label(RichText::new(format!("{} tokens", tokens)).size(11.0).color(theme::dim()));
                     if !r["failureReason"].is_null() && !r["failureReason"].as_str().unwrap_or("").is_empty() {
-                        ui.label(RichText::new(cap_str(r["failureReason"].as_str().unwrap_or(""), 80)).size(11.0).color(ERR_COLOR));
+                        ui.label(RichText::new(cap_str(r["failureReason"].as_str().unwrap_or(""), 80)).size(11.0).color(theme::err()));
                     }
                 });
             }
-            ui.label(RichText::new(format!("total: {:.0} tokens (prompt {:.0}, completion {:.0}) across {} run(s)", total_tokens, total_prompt, total_completion, runs.len())).size(11.0).color(DIM));
+            ui.label(RichText::new(format!("total: {:.0} tokens (prompt {:.0}, completion {:.0}) across {} run(s)", total_tokens, total_prompt, total_completion, runs.len())).size(11.0).color(theme::dim()));
             ui.horizontal(|ui| {
                 ui.label("Budget threshold (tokens):");
                 ui.add(egui::TextEdit::singleline(&mut self.budget_input).desired_width(110.0));
@@ -2586,7 +3693,7 @@ impl App {
                 }
                 let (th, conf) = self.task_store.get_budget();
                 if th > 0 && !conf {
-                    ui.label(RichText::new("not confirmed").color(ERR_COLOR).size(11.0));
+                    ui.label(RichText::new("not confirmed").color(theme::err()).size(11.0));
                     if ui.button("Confirm budget").clicked() {
                         self.task_store.confirm_budget();
                         self.status = "Budget confirmed.".into();
@@ -2595,7 +3702,7 @@ impl App {
                         self.pump_queue();
                     }
                 } else if th > 0 {
-                    ui.label(RichText::new("confirmed").color(OK_COLOR).size(11.0));
+                    ui.label(RichText::new("confirmed").color(theme::ok()).size(11.0));
                 }
             });
 
@@ -2604,14 +3711,14 @@ impl App {
 
             /* ---- workflows palette ---- */
             ui.label(RichText::new("Workflows").strong().size(14.0));
-            ui.label(RichText::new("Typed workflows (from the shared registry). Read-only inspection workflows run here; task workflows use the queue above.").size(10.0).color(DIM));
+            ui.label(RichText::new("Typed workflows (from the shared registry). Read-only inspection workflows run here; task workflows use the queue above.").size(10.0).color(theme::dim()));
             for w in workflows::list_workflows() {
                 let id = w["id"].as_str().unwrap_or("");
                 let desc = w["description"].as_str().unwrap_or("");
                 let runnable = w["runnable"].as_bool().unwrap_or(false);
                 ui.horizontal_wrapped(|ui| {
-                    ui.label(RichText::new(id).monospace().size(11.0).color(ACCENT));
-                    ui.label(RichText::new(format!("{}  [{}]", desc, if runnable { "runnable" } else { "needs wiring" })).size(11.0).color(DIM));
+                    ui.label(RichText::new(id).monospace().size(11.0).color(theme::accent()));
+                    ui.label(RichText::new(format!("{}  [{}]", desc, if runnable { "runnable" } else { "needs wiring" })).size(11.0).color(theme::dim()));
                 });
             }
 
@@ -2622,7 +3729,7 @@ impl App {
             ui.label(RichText::new("Context snapshots").strong().size(14.0));
             let snaps = snapshots::list(&self.root, None, None, 12);
             if snaps.is_empty() {
-                ui.label(RichText::new("No snapshots yet — one is recorded for each run.").color(DIM));
+                ui.label(RichText::new("No snapshots yet — one is recorded for each run.").color(theme::dim()));
             }
             for s in snaps {
                 let id = s["id"].as_str().unwrap_or("");
@@ -2640,7 +3747,7 @@ impl App {
                             text.push_str(line);
                             text.push('\n');
                         }
-                        ui.monospace(RichText::new(text).size(11.0).color(DIM));
+                        ui.monospace(RichText::new(text).size(11.0).color(theme::dim()));
                     });
             }
 
@@ -2648,6 +3755,47 @@ impl App {
             ui.separator();
 
             /* ---- audit ---- */
+            ui.add_space(10.0);
+            ui.separator();
+            ui.label(RichText::new("Checkpoints").strong().size(14.0));
+            ui.label(
+                RichText::new("Every applied agent edit records the file's previous content. Restore reverts it and is refused if the file changed since.")
+                    .size(10.0)
+                    .color(theme::dim()),
+            );
+            if self.checkpoints_list.is_empty() {
+                ui.label(RichText::new("No checkpoints yet — they appear after the agent's edits are applied.").color(theme::dim()));
+            }
+            let mut restore_id: Option<String> = None;
+            for cp in self.checkpoints_list.clone() {
+                let id = cp["id"].as_str().unwrap_or("").to_string();
+                let path = cp["path"].as_str().unwrap_or("").to_string();
+                let run = cp["runId"].as_str().unwrap_or("");
+                let ts = cp["ts"].as_i64().unwrap_or(0);
+                let size = cp["size"].as_i64().unwrap_or(0);
+                let restored = !cp["restoredAt"].is_null();
+                ui.horizontal_wrapped(|ui| {
+                    ui.label(RichText::new(fmt_time(ts)).size(10.0).color(theme::dim()));
+                    ui.label(RichText::new(cap_str(&path, 60)).monospace().size(11.0));
+                    ui.label(
+                        RichText::new(format!(
+                            "{} chars{}",
+                            size,
+                            if run.is_empty() { String::new() } else { format!(" · run {}", cap_str(run, 14)) }
+                        ))
+                        .size(10.0)
+                        .color(theme::dim()),
+                    );
+                    if restored {
+                        ui.label(RichText::new("restored").size(10.0).color(theme::ok()));
+                    } else if ui.small_button("Restore").clicked() {
+                        restore_id = Some(id.clone());
+                    }
+                });
+            }
+            if let Some(id) = restore_id {
+                self.restore_checkpoint(&id);
+            }
             ui.horizontal(|ui| {
                 ui.label(RichText::new("Audit trail").strong().size(14.0));
                 if ui.small_button("⟳").clicked() {
@@ -2655,13 +3803,13 @@ impl App {
                 }
             });
             if self.audit_entries.is_empty() {
-                ui.label(RichText::new("No audit entries yet.").color(DIM));
+                ui.label(RichText::new("No audit entries yet.").color(theme::dim()));
             }
             for e in self.audit_entries.iter().take(40) {
                 ui.horizontal_wrapped(|ui| {
-                    ui.label(RichText::new(fmt_time(e["ts"].as_i64().unwrap_or(0))).size(10.0).color(DIM));
-                    ui.label(RichText::new(e["kind"].as_str().unwrap_or("")).monospace().size(11.0).color(ACCENT));
-                    ui.label(RichText::new(format!("[{}]", e["actor"].as_str().unwrap_or(""))).size(10.0).color(DIM));
+                    ui.label(RichText::new(fmt_time(e["ts"].as_i64().unwrap_or(0))).size(10.0).color(theme::dim()));
+                    ui.label(RichText::new(e["kind"].as_str().unwrap_or("")).monospace().size(11.0).color(theme::accent()));
+                    ui.label(RichText::new(format!("[{}]", e["actor"].as_str().unwrap_or(""))).size(10.0).color(theme::dim()));
                     ui.label(RichText::new(cap_str(e["summary"].as_str().unwrap_or(""), 140)).size(11.0));
                 });
             }
@@ -2671,118 +3819,275 @@ impl App {
     /* ---------------- UI: agent panel ---------------- */
 
     fn agent_panel(&mut self, ui: &mut egui::Ui) {
-        egui::Panel::right("agent-panel").resizable(true).default_size(400.0).min_size(320.0).show(ui, |ui| {
-            ui.add_space(6.0);
-            ui.horizontal(|ui| {
-                ui.label(RichText::new("Agent").strong().size(15.0).color(ACCENT));
-                let title = self
-                    .current_session
-                    .as_ref()
-                    .and_then(|id| self.session_store.get(id))
-                    .map(|s| s.title.clone())
-                    .unwrap_or_else(|| "New chat".into());
-                ui.label(RichText::new(format!("· {}", cap_str(&title, 40))).color(DIM).size(11.0));
-                if self.running {
-                    ui.spinner();
-                }
-            });
-            ui.separator();
-            let mut approve: Option<bool> = None;
-            egui::ScrollArea::vertical().auto_shrink([false, false]).stick_to_bottom(true).id_salt("chat-scroll").show(ui, |ui| {
-                if self.chat.is_empty() {
-                    ui.label(RichText::new("Ask the agent to inspect, explain or change the workspace. Edits and shell commands are staged and need approval in Agent mode.").color(DIM));
-                }
-                for item in &self.chat {
-                    match item.kind {
-                        ChatKind::User => {
-                            ui.label(RichText::new("You").size(11.0).color(ACCENT).strong());
-                            ui.label(RichText::new(&item.text));
-                        }
-                        ChatKind::Assistant => {
-                            ui.label(RichText::new("Command Code").size(11.0).color(OK_COLOR).strong());
-                            ui.label(RichText::new(&item.text));
-                        }
-                        ChatKind::Streaming => {
-                            ui.label(RichText::new("Command Code").size(11.0).color(OK_COLOR).strong());
-                            ui.label(RichText::new(&item.text));
-                        }
-                        ChatKind::Tool => {
-                            ui.label(RichText::new(&item.text).monospace().size(11.0).color(DIM));
-                        }
-                        ChatKind::Info => {
-                            ui.label(RichText::new(&item.text).size(11.0).color(DIM).italics());
-                        }
-                        ChatKind::Error => {
-                            ui.label(RichText::new(&item.text).size(11.0).color(ERR_COLOR));
-                        }
+        egui::Panel::right("agent-panel")
+            .resizable(true)
+            .default_size(420.0)
+            .min_size(330.0)
+            .show(ui, |ui| {
+                ui.add_space(6.0);
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new("Agent").strong().size(15.0).color(theme::accent()));
+                    let title = self
+                        .current_session
+                        .as_ref()
+                        .and_then(|id| self.session_store.get(id))
+                        .map(|s| s.title.clone())
+                        .unwrap_or_else(|| "New chat".into());
+                    ui.label(RichText::new(format!("· {}", cap_str(&title, 40))).color(theme::dim()).size(11.0));
+                    if self.running {
+                        ui.spinner();
                     }
-                    ui.add_space(4.0);
-                }
-                // pending approval card
-                if let Some(req) = self.pending_approval.clone() {
-                    ui.separator();
-                    ui.group(|ui| {
-                        ui.label(RichText::new(format!("Approval needed — {}", req.summary)).color(WARN_COLOR).strong());
-                        if req.kind == "edit" {
-                            let before = req.before.clone().unwrap_or_default();
-                            let after = req.after.clone().unwrap_or_default();
-                            App::draw_diff(ui, &before, &after);
+                });
+                ui.separator();
+                let mut approval: Option<ApprovalAction> = None;
+                egui::ScrollArea::vertical()
+                    .auto_shrink([false, false])
+                    .stick_to_bottom(true)
+                    .id_salt("chat-scroll")
+                    .show(ui, |ui| {
+                        if self.chat.is_empty() {
+                            ui.label(
+                                RichText::new("Ask the agent to inspect, explain or change the workspace. Edits and shell commands are staged and need approval in Agent mode. Use @path to attach files and /help for slash commands.")
+                                    .color(theme::dim()),
+                            );
                         }
-                        if let Some(cmd) = &req.command {
-                            ui.monospace(RichText::new(cmd).color(WARN_COLOR).size(11.0));
+                        for item in &self.chat {
+                            match item.kind {
+                                ChatKind::User => {
+                                    ui.label(RichText::new("You").size(11.0).color(theme::accent()).strong());
+                                    ui.label(RichText::new(&item.text));
+                                }
+                                ChatKind::Assistant => {
+                                    ui.label(RichText::new("Command Code").size(11.0).color(theme::ok()).strong());
+                                    ui.label(RichText::new(&item.text));
+                                }
+                                ChatKind::Streaming => {
+                                    ui.label(RichText::new("Command Code").size(11.0).color(theme::ok()).strong());
+                                    ui.label(RichText::new(&item.text));
+                                }
+                                ChatKind::Tool => {
+                                    ui.label(RichText::new(&item.text).monospace().size(11.0).color(theme::dim()));
+                                }
+                                ChatKind::Info => {
+                                    ui.label(RichText::new(&item.text).size(11.0).color(theme::dim()).italics());
+                                }
+                                ChatKind::Error => {
+                                    ui.label(RichText::new(&item.text).size(11.0).color(theme::err()));
+                                }
+                            }
+                            ui.add_space(4.0);
                         }
-                        ui.horizontal(|ui| {
-                            if ui.button(RichText::new("Approve").color(OK_COLOR)).clicked() {
-                                approve = Some(true);
-                            }
-                            if ui.button(RichText::new("Deny").color(ERR_COLOR)).clicked() {
-                                approve = Some(false);
-                            }
+                        // pending approval card (hunk-selective for edits)
+                        if let Some(req) = self.pending_approval.clone() {
+                            ui.separator();
+                            ui.group(|ui| {
+                                ui.label(
+                                    RichText::new(format!("Approval needed — {}", req.summary))
+                                        .color(theme::warn())
+                                        .strong(),
+                                );
+                                let stage = req
+                                    .stage_id
+                                    .as_ref()
+                                    .and_then(|sid| {
+                                        self.stages
+                                            .iter()
+                                            .find(|s| s["id"].as_str() == Some(sid.as_str()))
+                                    })
+                                    .cloned();
+                                let hunks: Vec<Value> = stage
+                                    .as_ref()
+                                    .and_then(|s| s["hunks"].as_array())
+                                    .cloned()
+                                    .unwrap_or_default();
+                                if req.kind == "edit" && !hunks.is_empty() {
+                                    if self.hunk_sel.len() != hunks.len() {
+                                        self.hunk_sel = vec![true; hunks.len()];
+                                    }
+                                    ui.label(
+                                        RichText::new(format!(
+                                            "Review {} hunk(s). Uncheck hunks you want to reject, or approve everything.",
+                                            hunks.len()
+                                        ))
+                                        .size(10.0)
+                                        .color(theme::dim()),
+                                    );
+                                    egui::ScrollArea::vertical()
+                                        .id_salt("hunk-review")
+                                        .max_height(260.0)
+                                        .auto_shrink([false, false])
+                                        .show(ui, |ui| {
+                                            for (hi, h) in hunks.iter().enumerate() {
+                                                let lines = h["lines"].as_array().cloned().unwrap_or_default();
+                                                let adds = lines.iter().filter(|l| l["t"] == "+").count();
+                                                let dels = lines.iter().filter(|l| l["t"] == "-").count();
+                                                ui.checkbox(
+                                                    &mut self.hunk_sel[hi],
+                                                    format!("Hunk {} (+{} -{})", hi + 1, adds, dels),
+                                                );
+                                                ui.indent(("hunk", hi), |ui| {
+                                                    for l in lines.iter().take(80) {
+                                                        let t = l["t"]
+                                                            .as_str()
+                                                            .unwrap_or(" ")
+                                                            .chars()
+                                                            .next()
+                                                            .unwrap_or(' ');
+                                                        let text = l["text"].as_str().unwrap_or("");
+                                                        ui.monospace(
+                                                            RichText::new(format!("{}{}", t, text))
+                                                                .size(11.0)
+                                                                .color(theme::diff_color(t)),
+                                                        );
+                                                    }
+                                                });
+                                                ui.add_space(4.0);
+                                            }
+                                        });
+                                    ui.horizontal(|ui| {
+                                        let selected = self.hunk_sel.iter().filter(|b| **b).count();
+                                        if ui.button(RichText::new("Approve all").color(theme::ok())).clicked() {
+                                            approval = Some(ApprovalAction::ApproveAll);
+                                        }
+                                        if ui
+                                            .add_enabled(
+                                                selected > 0,
+                                                egui::Button::new(format!(
+                                                    "Apply selected ({}/{})",
+                                                    selected,
+                                                    hunks.len()
+                                                )),
+                                            )
+                                            .clicked()
+                                        {
+                                            let idx: Vec<usize> = self
+                                                .hunk_sel
+                                                .iter()
+                                                .enumerate()
+                                                .filter(|(_, b)| **b)
+                                                .map(|(i, _)| i)
+                                                .collect();
+                                            approval = Some(ApprovalAction::ApplySelected(idx));
+                                        }
+                                        if ui.button(RichText::new("Deny").color(theme::err())).clicked() {
+                                            approval = Some(ApprovalAction::Deny);
+                                        }
+                                    });
+                                } else {
+                                    if req.kind == "edit" {
+                                        let before = req.before.clone().unwrap_or_default();
+                                        let after = req.after.clone().unwrap_or_default();
+                                        App::draw_diff(ui, &before, &after);
+                                    }
+                                    if let Some(cmd) = &req.command {
+                                        ui.monospace(RichText::new(cmd).color(theme::warn()).size(11.0));
+                                    }
+                                    ui.horizontal(|ui| {
+                                        if ui.button(RichText::new("Approve").color(theme::ok())).clicked() {
+                                            approval = Some(ApprovalAction::ApproveAll);
+                                        }
+                                        if ui.button(RichText::new("Deny").color(theme::err())).clicked() {
+                                            approval = Some(ApprovalAction::Deny);
+                                        }
+                                    });
+                                }
+                            });
+                        }
+                    });
+                if let Some(act) = approval {
+                    if let Some(tx) = &self.decision_tx {
+                        let decision = match &act {
+                            ApprovalAction::ApproveAll => Decision::Approved,
+                            ApprovalAction::ApplySelected(idx) => Decision::ApprovedHunks(idx.clone()),
+                            ApprovalAction::Deny => Decision::Denied("denied by user".into()),
+                        };
+                        let _ = tx.send(decision);
+                    }
+                    if matches!(act, ApprovalAction::Deny) {
+                        self.chat.push(ChatItem {
+                            kind: ChatKind::Info,
+                            text: "You denied the request.".into(),
                         });
+                    }
+                    self.pending_approval = None;
+                    self.hunk_sel.clear();
+                    ui.ctx().request_repaint();
+                }
+                ui.separator();
+                // attachments row
+                if !self.attachments.is_empty() {
+                    ui.horizontal_wrapped(|ui| {
+                        ui.label(RichText::new("Attached:").size(10.0).color(theme::dim()));
+                        let mut remove: Option<String> = None;
+                        for p in self.attachments.clone() {
+                            if ui
+                                .small_button(format!("{} ×", cap_str(&p, 28)))
+                                .on_hover_text("Remove attachment")
+                                .clicked()
+                            {
+                                remove = Some(p);
+                            }
+                        }
+                        if let Some(p) = remove {
+                            self.attachments.retain(|x| x != &p);
+                        }
                     });
                 }
-            });
-            if let Some(yes) = approve {
-                if let Some(tx) = &self.decision_tx {
-                    let _ = tx.send(if yes { Decision::Approved } else { Decision::Denied("denied by user".into()) });
-                }
-                if !yes {
-                    self.chat.push(ChatItem { kind: ChatKind::Info, text: "You denied the request.".into() });
-                }
-                self.pending_approval = None;
-                ui.ctx().request_repaint();
-            }
-            ui.separator();
-            // input
-            let pressed = ui.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::Enter));
-            let resp = ui.add(
-                egui::TextEdit::multiline(&mut self.input)
-                    .hint_text("Describe what you want… (Ctrl+Enter to send)")
-                    .desired_rows(4)
-                    .desired_width(f32::INFINITY),
-            );
-            ui.horizontal(|ui| {
-                let send_clicked = ui.add_enabled(!self.running, egui::Button::new(RichText::new("Send").color(ACCENT))).clicked();
-                if self.running {
-                    if ui.button(RichText::new("Stop").color(ERR_COLOR)).clicked() {
-                        self.request_cancel();
+                ui.horizontal(|ui| {
+                    if ui
+                        .button("Attach file…")
+                        .on_hover_text("Attach workspace files to the next message")
+                        .clicked()
+                    {
+                        self.open_palette(PaletteMode::Files, PalettePurpose::Attach);
                     }
-                    ui.label(RichText::new(self.status.clone()).size(10.0).color(DIM));
-                } else {
-                    ui.label(RichText::new(format!("mode: {} · provider: {}", self.mode, self.provider_name())).size(10.0).color(DIM));
-                }
-                let send = send_clicked || (pressed && !self.running);
-                if send {
-                    self.send_chat();
-                    resp.request_focus();
+                    ui.label(RichText::new("@path attaches files · /help lists commands").size(10.0).color(theme::dim()));
+                });
+                // input
+                let pressed = ui.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::Enter));
+                let resp = ui.add(
+                    egui::TextEdit::multiline(&mut self.input)
+                        .hint_text("Describe what you want… (Ctrl+Enter to send)")
+                        .desired_rows(4)
+                        .desired_width(f32::INFINITY),
+                );
+                ui.horizontal(|ui| {
+                    let send_clicked = ui
+                        .add_enabled(
+                            !self.running,
+                            egui::Button::new(RichText::new("Send").color(theme::accent())),
+                        )
+                        .clicked();
+                    if self.running {
+                        if ui.button(RichText::new("Stop").color(theme::err())).clicked() {
+                            self.request_cancel();
+                        }
+                        ui.label(RichText::new(self.status.clone()).size(10.0).color(theme::dim()));
+                    } else {
+                        ui.label(
+                            RichText::new(format!("mode: {} · provider: {}", self.mode, self.provider_name()))
+                                .size(10.0)
+                                .color(theme::dim()),
+                        );
+                    }
+                    let send = send_clicked || (pressed && !self.running);
+                    if send {
+                        self.send_chat();
+                        resp.request_focus();
+                    }
+                });
+                if let Some(u) = &self.last_usage {
+                    ui.label(
+                        RichText::new(format!(
+                            "last run usage: {} tokens",
+                            u.get("total_tokens").and_then(|v| v.as_f64()).unwrap_or(0.0)
+                        ))
+                        .size(10.0)
+                        .color(theme::dim()),
+                    );
                 }
             });
-            if let Some(u) = &self.last_usage {
-                ui.label(RichText::new(format!("last run usage: {} tokens", u.get("total_tokens").and_then(|v| v.as_f64()).unwrap_or(0.0))).size(10.0).color(DIM));
-            }
-        });
     }
-
     /* ---------------- UI: terminal + status ---------------- */
 
     fn terminal_panel(&mut self, ui: &mut egui::Ui) {
@@ -2800,7 +4105,7 @@ impl App {
                             "(each command runs in the workspace shell; output is bounded)",
                         )
                         .size(10.0)
-                        .color(DIM),
+                        .color(theme::dim()),
                     );
                     if ui.small_button("Clear").clicked() {
                         self.term_output.clear();
@@ -2818,14 +4123,14 @@ impl App {
                         if self.term_output.is_empty() {
                             ui.label(
                                 RichText::new("Run a command below (PowerShell on Windows).")
-                                    .color(DIM)
+                                    .color(theme::dim())
                                     .size(11.0),
                             );
                         }
                         ui.monospace(RichText::new(&self.term_output).size(11.0));
                     });
                 ui.horizontal(|ui| {
-                    ui.label(RichText::new("PS>").monospace().color(ACCENT));
+                    ui.label(RichText::new("PS>").monospace().color(theme::accent()));
                     let resp = ui.add(
                         egui::TextEdit::singleline(&mut self.term_input)
                             .font(egui::TextStyle::Monospace)
@@ -2851,7 +4156,7 @@ impl App {
                 ui.label(
                     RichText::new(cap_str(&self.status, 160))
                         .size(11.0)
-                        .color(DIM),
+                        .color(theme::dim()),
                 );
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     let (th, conf) = self.task_store.get_budget();
@@ -2859,13 +4164,13 @@ impl App {
                         ui.label(
                             RichText::new("budget needs confirmation")
                                 .size(11.0)
-                                .color(ERR_COLOR),
+                                .color(theme::err()),
                         );
                     }
                     ui.label(
                         RichText::new(format!("v{}", env!("CARGO_PKG_VERSION")))
                             .size(11.0)
-                            .color(DIM),
+                            .color(theme::dim()),
                     );
                     ui.label(
                         RichText::new(format!(
@@ -2873,7 +4178,7 @@ impl App {
                             self.tree.get("nodes").and_then(|n| n.as_u64()).unwrap_or(0)
                         ))
                         .size(11.0)
-                        .color(DIM),
+                        .color(theme::dim()),
                     );
                 });
             });
@@ -2904,15 +4209,48 @@ fn fmt_time(ms: i64) -> String {
 impl eframe::App for App {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
+        self.apply_pending_theme(&ctx);
         self.poll_agent(&ctx);
         self.poll_side_channels();
-        // keyboard: Ctrl+S saves the active tab
-        if self.view != View::Cockpit {
-            let save = ui.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::S));
-            if save && !self.tabs.is_empty() {
-                let i = self.active_tab.min(self.tabs.len() - 1);
-                self.save_tab(i);
+        // global keyboard shortcuts
+        let shift = egui::Modifiers {
+            command: true,
+            shift: true,
+            alt: false,
+            ctrl: false,
+            mac_cmd: false,
+        };
+        let (cmd_shift_p, ctrl_shift_k, ctrl_p, ctrl_k, ctrl_t, save) = ui.input_mut(|i| {
+            (
+                i.consume_key(shift, egui::Key::P),
+                i.consume_key(shift, egui::Key::K),
+                i.consume_key(egui::Modifiers::COMMAND, egui::Key::P),
+                i.consume_key(egui::Modifiers::COMMAND, egui::Key::K),
+                i.consume_key(egui::Modifiers::COMMAND, egui::Key::T),
+                i.consume_key(egui::Modifiers::COMMAND, egui::Key::S),
+            )
+        });
+        if self.palette.is_none() {
+            if cmd_shift_p {
+                self.open_palette(PaletteMode::Commands, PalettePurpose::Open);
+            } else if ctrl_shift_k {
+                self.open_palette(PaletteMode::Sessions, PalettePurpose::Open);
+            } else if ctrl_p {
+                self.open_palette(PaletteMode::Files, PalettePurpose::Open);
+            } else if ctrl_k {
+                self.open_palette(PaletteMode::All, PalettePurpose::Open);
             }
+        }
+        if ctrl_t {
+            self.show_terminal = !self.show_terminal;
+        }
+        if save
+            && self.view != View::Cockpit
+            && self.view != View::Artifacts
+            && !self.tabs.is_empty()
+        {
+            let i = self.active_tab.min(self.tabs.len() - 1);
+            self.save_tab(i);
         }
         self.top_bar(ui);
         self.command_strip(ui);
@@ -2922,6 +4260,7 @@ impl eframe::App for App {
         self.sidebar(ui);
         self.agent_panel(ui);
         self.central(ui);
+        self.palette_ui(&ctx);
         if self.running {
             ui.ctx()
                 .request_repaint_after(std::time::Duration::from_millis(100));
