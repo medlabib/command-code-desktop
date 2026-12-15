@@ -37,6 +37,9 @@ jobs:
       - name: Build unpacked Windows app (no publish)
         run: npx electron-builder --win --x64 --dir --publish never
 
+      - name: Packaged launch smoke (unpacked exe, isolated fixture)
+        run: node scripts/ci-packaged-smoke.js
+
       - name: Upload unpacked app artifact
         uses: actions/upload-artifact@v4
         with:
