@@ -346,6 +346,7 @@ version = "0.0.1"
 dependencies = [
  "cmdc-agent",
  "cmdc-core",
+ "cmdc-lsp",
  "eframe",
  "image",
  "rfd",

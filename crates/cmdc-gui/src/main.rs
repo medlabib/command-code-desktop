@@ -4,12 +4,15 @@
 //!   command-code-desktop [--workspace <path>] [--model <id>] [--mode plan|agent|yolo]
 //!   command-code-desktop --theme <id> --view cockpit|explorer|agents|memory|artifacts|settings
 //!   command-code-desktop --screenshot <png> [--demo] [--theme <id>] [--view <name>|review]
+//!   command-code-desktop --remote <port> [--headless]   (local Remote Control HTTP API)
 //!   command-code-desktop --selftest      (headless end-to-end self test, no network)
+//!   command-code-desktop --live          (real provider smoke test; uses stored credentials)
 //!   command-code-desktop --version
 
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod app;
+mod remote;
 mod selftest;
 mod theme;
 
@@ -28,6 +31,8 @@ fn main() {
     let mut screenshot: Option<PathBuf> = None;
     let mut demo = false;
     let mut selftest_flag = false;
+    let mut remote_port: Option<u16> = None;
+    let mut headless = false;
     while let Some(a) = args.next() {
         match a.as_str() {
             "--version" | "-V" => {
@@ -40,6 +45,12 @@ fn main() {
                 std::process::exit(code);
             }
             "--demo" => demo = true,
+            "--headless" => headless = true,
+            "--remote" => {
+                if let Some(p) = args.next() {
+                    remote_port = p.parse().ok();
+                }
+            }
             "--workspace" | "-w" => {
                 if let Some(p) = args.next() {
                     workspace = Some(PathBuf::from(p));
@@ -59,7 +70,8 @@ fn main() {
                 println!("Usage: command-code-desktop [--workspace <path>] [--model <id>] [--mode plan|agent|yolo]");
                 println!("       command-code-desktop --theme <id> --view cockpit|explorer|agents|memory|artifacts|settings");
                 println!("       command-code-desktop --screenshot <png> [--demo] [--theme <id>] [--view <name>|review]");
-                println!("       command-code-desktop --selftest");
+                println!("       command-code-desktop --remote <port> [--headless]");
+                println!("       command-code-desktop --selftest | --live");
                 return;
             }
             other => {
@@ -77,6 +89,7 @@ fn main() {
         app::seed_demo_workspace()
     } else {
         workspace
+            .clone()
             .map(|p| p.display().to_string())
             .or_else(|| {
                 std::env::current_dir()
@@ -85,6 +98,32 @@ fn main() {
             })
             .unwrap_or_else(|| ".".to_string())
     };
+    if let Some(port) = remote_port {
+        let m = model
+            .clone()
+            .unwrap_or_else(|| cmdc_agent::DEFAULT_MODEL.to_string());
+        match remote::start(port, root.clone(), m) {
+            Ok(h) => {
+                println!(
+                    "Remote Control: http://127.0.0.1:{}  token={}  (plan-only; see .cmd-ui/remote.json)",
+                    h.port, h.token
+                );
+                // Keep the server thread and handle alive; headless parks forever.
+                std::mem::forget(h);
+                if headless {
+                    loop {
+                        std::thread::park();
+                    }
+                }
+            }
+            Err(e) => {
+                eprintln!("remote control failed to start: {}", e);
+                if headless {
+                    std::process::exit(1);
+                }
+            }
+        }
+    }
     let opts = LaunchOptions {
         root,
         model,

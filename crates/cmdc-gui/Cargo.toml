@@ -16,3 +16,4 @@ serde_json.workspace = true
 eframe = { version = "0.38", default-features = false, features = ["default_fonts", "glow", "wayland", "x11"] }
 rfd = "0.18"
 image = { version = "0.25", default-features = false, features = ["png"] }
+cmdc-lsp = { path = "../cmdc-lsp" }

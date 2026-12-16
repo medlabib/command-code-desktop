@@ -33,3 +33,14 @@ jobs:
           name: command-code-desktop-windows
           path: target/release/command-code-desktop.exe
           if-no-files-found: error
+      - name: Build Windows installer (Inno Setup)
+        shell: pwsh
+        run: |
+          choco install innosetup -y --no-progress
+          pwsh -NoProfile -File installer/build.ps1 -Version 0.0.1
+      - name: Upload installer
+        uses: actions/upload-artifact@v4
+        with:
+          name: command-code-desktop-setup
+          path: dist/CommandCodeDesktop-Setup-*.exe
+          if-no-files-found: error

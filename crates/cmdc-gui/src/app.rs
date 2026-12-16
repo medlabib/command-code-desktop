@@ -21,6 +21,7 @@ use cmdc_core::{
     artifacts, audit, checkpoints, context, memory, memory_index, scheduler, snapshots, staging,
     subagents, workflows, workspace,
 };
+use cmdc_lsp::{CompletionItem, Diagnostic, LspClient};
 use eframe::egui::{self, RichText};
 use serde_json::{json, Value};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -458,6 +459,14 @@ pub struct App {
     review_comments: Vec<ReviewComment>,
     comment_draft: Option<CommentDraft>,
     screenshot: Option<ScreenshotPlan>,
+    lsp: Option<LspClient>,
+    lsp_path: Option<String>,
+    lsp_diag: Vec<Diagnostic>,
+    lsp_frame: u32,
+    lsp_cursor: Option<(usize, u32, u32)>,
+    completion_items: Vec<CompletionItem>,
+    completion_popup: bool,
+    completion_requested: bool,
 }
 
 fn default_models() -> Vec<String> {
@@ -651,6 +660,14 @@ impl App {
             review_comments: vec![],
             comment_draft: None,
             screenshot: None,
+            lsp: None,
+            lsp_path: None,
+            lsp_diag: vec![],
+            lsp_frame: 0,
+            lsp_cursor: None,
+            completion_items: vec![],
+            completion_popup: false,
+            completion_requested: false,
         };
         app.post_launch(opts);
         app
@@ -765,6 +782,116 @@ impl App {
             });
         }
         self.status = "Demo workspace loaded.".into();
+    }
+
+    fn lsp_lang_id(rel: &str) -> &'static str {
+        match rel.rsplit('.').next().unwrap_or("").to_lowercase().as_str() {
+            "rs" => "rust",
+            "js" | "jsx" | "mjs" | "cjs" => "javascript",
+            "ts" | "tsx" => "typescript",
+            "py" => "python",
+            "json" => "json",
+            "toml" => "toml",
+            "md" => "markdown",
+            "html" | "htm" => "html",
+            "css" => "css",
+            "sh" | "bash" => "shellscript",
+            "ps1" => "powershell",
+            _ => "plaintext",
+        }
+    }
+    fn lsp_open(&mut self, rel: &str, text: &str) {
+        let Some((cmd, args)) = cmdc_lsp::default_server(std::path::Path::new(&self.root), rel)
+        else {
+            return;
+        };
+        if self.lsp.is_none() {
+            match LspClient::start(&cmd, &args, std::path::Path::new(&self.root)) {
+                Ok(c) => {
+                    self.lsp = Some(c);
+                    self.lsp_path = None;
+                    self.status = format!("LSP started: {}", cmd);
+                }
+                Err(e) => {
+                    self.status = format!("LSP unavailable: {}", cap_str(&e, 120));
+                    return;
+                }
+            }
+        }
+        if let Some(c) = self.lsp.as_mut() {
+            let _ = c.did_open(rel, Self::lsp_lang_id(rel), text);
+            self.lsp_path = Some(rel.to_string());
+            self.lsp_diag.clear();
+        }
+    }
+    fn lsp_change(&mut self, rel: &str, text: &str) {
+        if self.lsp_path.as_deref() != Some(rel) {
+            return;
+        }
+        if let Some(c) = self.lsp.as_mut() {
+            let _ = c.did_change(rel, text);
+        }
+    }
+    fn lsp_poll(&mut self) {
+        self.lsp_frame = self.lsp_frame.wrapping_add(1);
+        if !self.lsp_frame.is_multiple_of(15) {
+            return;
+        }
+        let (Some(c), Some(p)) = (self.lsp.as_mut(), self.lsp_path.clone()) else {
+            return;
+        };
+        let d = c.diagnostics(&p);
+        self.lsp_diag = d;
+    }
+    fn lsp_request_completion(&mut self) {
+        let Some(c) = self.lsp.as_mut() else {
+            return;
+        };
+        let Some(p) = self.lsp_path.clone() else {
+            return;
+        };
+        let Some((_byte, line, character)) = self.lsp_cursor else {
+            return;
+        };
+        match c.completion(&p, line, character) {
+            Ok(items) => {
+                self.completion_items = items;
+                self.completion_popup = !self.completion_items.is_empty();
+                if self.completion_popup {
+                    self.status = format!("{} completion(s)", self.completion_items.len());
+                }
+            }
+            Err(e) => self.status = format!("completion: {}", cap_str(&e, 120)),
+        }
+    }
+    fn lsp_accept_completion(&mut self, idx: usize) {
+        let Some(item) = self.completion_items.get(idx).cloned() else {
+            return;
+        };
+        let Some((byte, _l, _c)) = self.lsp_cursor else {
+            return;
+        };
+        let (path, new_content) = {
+            let Some(tab) = self.tabs.get_mut(self.active_tab) else {
+                return;
+            };
+            let text = &mut tab.content;
+            let mut start = byte.min(text.len());
+            while start > 0 {
+                let prev = text[..start].chars().next_back().unwrap_or(' ');
+                if prev.is_alphanumeric() || prev == '_' || prev == ':' || prev == '.' {
+                    start -= prev.len_utf8();
+                } else {
+                    break;
+                }
+            }
+            let end = byte.min(text.len());
+            text.replace_range(start..end, &item.insert_text);
+            (tab.path.clone(), tab.content.clone())
+        };
+        self.lsp_change(&path, &new_content);
+        self.completion_popup = false;
+        self.status = format!("inserted {}", item.label);
     }
 
     fn save_settings(&self) {
@@ -1475,6 +1602,7 @@ impl App {
         }
         match workspace::read_file(&self.root, rel) {
             Ok(content) => {
+                self.lsp_open(rel, &content);
                 self.tabs.push(Tab {
                     path: rel.to_string(),
                     content: content.clone(),
@@ -1497,6 +1625,7 @@ impl App {
             Ok(()) => {
                 self.tabs[idx].original = content;
                 self.status = format!("Saved {}", path);
+                self.lsp_change(&path, &self.tabs[idx].content.clone());
                 self.refresh_git();
                 self.refresh_tree();
             }
@@ -3962,6 +4091,37 @@ impl App {
             }
         });
         ui.separator();
+        if !self.lsp_diag.is_empty() {
+            ui.group(|ui| {
+                ui.label(
+                    RichText::new(format!("LSP diagnostics ({})", self.lsp_diag.len()))
+                        .size(11.0)
+                        .color(theme::warn()),
+                );
+                egui::ScrollArea::vertical()
+                    .max_height(90.0)
+                    .show(ui, |ui| {
+                        for d in self.lsp_diag.iter().take(20) {
+                            let color = match d.severity {
+                                1 => theme::err(),
+                                2 => theme::warn(),
+                                _ => theme::dim(),
+                            };
+                            ui.label(
+                                RichText::new(format!(
+                                    "{}:{}  {}",
+                                    d.line + 1,
+                                    d.character + 1,
+                                    d.message
+                                ))
+                                .size(10.5)
+                                .color(color)
+                                .monospace(),
+                            );
+                        }
+                    });
+            });
+        }
         let content_before = self.tabs[idx].content.clone();
         let path_for_hl = self.tabs[idx].path.clone();
         let tab = &mut self.tabs[idx];
@@ -3970,20 +4130,86 @@ impl App {
                 let job = theme::highlight_job(buf.as_str(), &path_for_hl, wrap_width, 13.0);
                 ui.painter().layout_job(job)
             };
+        let mut editor_cursor: Option<(usize, u32, u32)> = None;
         egui::ScrollArea::both()
             .id_salt("editor-scroll")
             .auto_shrink([false, false])
             .show(ui, |ui| {
-                ui.add(
-                    egui::TextEdit::multiline(&mut tab.content)
-                        .font(egui::TextStyle::Monospace)
-                        .code_editor()
-                        .desired_width(f32::INFINITY)
-                        .desired_rows(30)
-                        .layouter(&mut layouter),
-                );
+                let out = egui::TextEdit::multiline(&mut tab.content)
+                    .font(egui::TextStyle::Monospace)
+                    .code_editor()
+                    .desired_width(f32::INFINITY)
+                    .desired_rows(30)
+                    .layouter(&mut layouter)
+                    .show(ui);
+                if let Some(cr) = out.cursor_range {
+                    let text = &tab.content;
+                    let char_idx = cr.primary.index.0;
+                    let byte = text
+                        .char_indices()
+                        .nth(char_idx)
+                        .map(|(b, _)| b)
+                        .unwrap_or(text.len());
+                    let before = &text[..byte];
+                    let line = before.chars().filter(|c| *c == '\n').count() as u32;
+                    let line_start = before.rfind('\n').map(|i| i + 1).unwrap_or(0);
+                    let character = before[line_start..]
+                        .chars()
+                        .map(|c| c.len_utf16() as u32)
+                        .sum();
+                    editor_cursor = Some((byte, line, character));
+                }
             });
-        // auto-dirty is derived; nothing else needed (content compared above)
+        if let Some(cur) = editor_cursor {
+            self.lsp_cursor = Some(cur);
+        }
+        if self.completion_requested {
+            self.completion_requested = false;
+            self.lsp_request_completion();
+        }
+        if self.completion_popup {
+            let mut close = false;
+            let mut accept: Option<usize> = None;
+            egui::Window::new("Completions (LSP)")
+                .collapsible(false)
+                .resizable(false)
+                .fixed_size([440.0, 280.0])
+                .show(ui.ctx(), |ui| {
+                    egui::ScrollArea::vertical()
+                        .max_height(230.0)
+                        .show(ui, |ui| {
+                            if self.completion_items.is_empty() {
+                                ui.label(RichText::new("No completions.").color(theme::dim()));
+                            }
+                            for (i, item) in self.completion_items.iter().enumerate() {
+                                let label = if item.detail.is_empty() {
+                                    item.label.clone()
+                                } else {
+                                    format!("{}  —  {}", item.label, item.detail)
+                                };
+                                if ui.selectable_label(false, label).clicked() {
+                                    accept = Some(i);
+                                }
+                            }
+                        });
+                    ui.horizontal(|ui| {
+                        if ui.button("Close").clicked() {
+                            close = true;
+                        }
+                        ui.label(
+                            RichText::new("click an item to insert")
+                                .size(10.0)
+                                .color(theme::dim()),
+                        );
+                    });
+                });
+            if let Some(i) = accept {
+                self.lsp_accept_completion(i);
+            }
+            if close {
+                self.completion_popup = false;
+            }
+        }
         let _ = content_before;
     }
 
@@ -4782,6 +5008,7 @@ impl eframe::App for App {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
         self.apply_pending_theme(&ctx);
+        self.lsp_poll();
         self.poll_agent(&ctx);
         self.poll_side_channels();
         // global keyboard shortcuts
@@ -4792,16 +5019,18 @@ impl eframe::App for App {
             ctrl: false,
             mac_cmd: false,
         };
-        let (cmd_shift_p, ctrl_shift_k, ctrl_p, ctrl_k, ctrl_t, save) = ui.input_mut(|i| {
-            (
-                i.consume_key(shift, egui::Key::P),
-                i.consume_key(shift, egui::Key::K),
-                i.consume_key(egui::Modifiers::COMMAND, egui::Key::P),
-                i.consume_key(egui::Modifiers::COMMAND, egui::Key::K),
-                i.consume_key(egui::Modifiers::COMMAND, egui::Key::T),
-                i.consume_key(egui::Modifiers::COMMAND, egui::Key::S),
-            )
-        });
+        let (cmd_shift_p, ctrl_shift_k, ctrl_p, ctrl_k, ctrl_t, save, ctrl_space) =
+            ui.input_mut(|i| {
+                (
+                    i.consume_key(shift, egui::Key::P),
+                    i.consume_key(shift, egui::Key::K),
+                    i.consume_key(egui::Modifiers::COMMAND, egui::Key::P),
+                    i.consume_key(egui::Modifiers::COMMAND, egui::Key::K),
+                    i.consume_key(egui::Modifiers::COMMAND, egui::Key::T),
+                    i.consume_key(egui::Modifiers::COMMAND, egui::Key::S),
+                    i.consume_key(egui::Modifiers::COMMAND, egui::Key::Space),
+                )
+            });
         if self.palette.is_none() {
             if cmd_shift_p {
                 self.open_palette(PaletteMode::Commands, PalettePurpose::Open);
@@ -4815,6 +5044,14 @@ impl eframe::App for App {
         }
         if ctrl_t {
             self.show_terminal = !self.show_terminal;
+        }
+        if ctrl_space
+            && self.view != View::Cockpit
+            && self.view != View::Artifacts
+            && !self.tabs.is_empty()
+            && self.lsp.is_some()
+        {
+            self.completion_requested = true;
         }
         if save
             && self.view != View::Cockpit

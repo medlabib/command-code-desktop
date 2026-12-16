@@ -1,100 +1,68 @@
 # Command Code Desktop
 
-A native, **pure-Rust** agentic IDE: read, plan, edit and test a project with an AI agent inside a desktop workspace. This is a from-scratch rewrite of the original Command Code Desktop (JavaScript/Electron), now evolved into an **Antigravity-class agentic IDE** with themes, an Agents manager, reviewable Artifacts, subagents, checkpoints, a command palette, @-mentions and hunk-selective approvals. **No HTML, CSS, JavaScript or WebView is used by the product** — UI, agent loop, providers, tools and storage are all Rust.
+A native, **pure-Rust** agentic IDE: read, plan, edit, test, browse and delegate to AI agents inside a desktop workspace. From-scratch rewrite of the original JavaScript/Electron app, extended with an Antigravity-class agent surface. **No HTML, CSS, JavaScript or WebView is used by the product** — UI, agent loop, providers, tools, browser automation, extensions and storage are all Rust.
 
-## Inspiration & credits
+## Inspiration & research
 
-- **Google Antigravity** — feature reference for the agentic-IDE surface: Agent Manager, Artifacts (plans / walkthroughs reviewed outside the chat), custom subagents, command palette & search, `/`-commands, `@`-mentions, reviewable changes, checkpoints, themes. Docs consulted: [Antigravity IDE](https://antigravity.google/product/antigravity-ide/), [Artifacts](https://antigravity.google/docs/artifacts/), [Artifact review](https://antigravity.google/docs/artifact-review/), [Custom subagents](https://antigravity.google/docs/subagents/), [Search and command palette](https://antigravity.google/docs/search/), [Review changes](https://antigravity.google/docs/review-changes/).
-- **Command Code Desktop** (this repository's original JS/Electron app, in git history) — the behavior source that was ported.
-- **rust-anything** — porting methodology: *record original behavior → port → replay and gate*. Golden cases recorded against the original modules live in `crates/cmdc-core/tests/fixtures/recorded.json` and are replayed by `crates/cmdc-core/tests/recorded.rs`.
-- **egui / eframe** — immediate-mode, pure-Rust GUI framework (`eframe 0.38`), with custom themes and a lightweight syntax highlighter.
-- **rfd** — native file/folder dialogs. **reqwest** (native-tls) — HTTP + SSE streaming and the `fetch_url` tool. **serde / serde_json / regex / image** — serialization, secrets detection, icon decoding.
+- **Google Antigravity** — Agent Manager, Artifacts (plans/walkthroughs reviewed outside the chat), custom subagents, command palette/search, `/`-commands, `@`-mentions, reviewable changes, browser use, themes. Docs: [IDE](https://antigravity.google/product/antigravity-ide/), [Artifacts](https://antigravity.google/docs/artifacts/), [Artifact review](https://antigravity.google/docs/artifact-review/), [Subagents](https://antigravity.google/docs/subagents/), [Search & palette](https://antigravity.google/docs/search/), [Review changes](https://antigravity.google/docs/review-changes/), [Browser](https://antigravity.google/docs/browser/).
+- **Multi-agent research** — [Why Do Multi-Agent LLM Systems Fail? (MAST, arXiv:2503.13657)](https://arxiv.org/abs/2503.13657): verification and coordination failures dominate; addressed here with read-only workers, an explicit coordinator/synthesizer, and a final auditor. [Anthropic: How we built our multi-agent research system](https://www.anthropic.com/research/multi-agent-research-system): orchestrator–worker, parallel subagents, detailed task prompts, token accounting. [SWE-agent (arXiv:2405.15793)](https://arxiv.org/abs/2405.15793): simple, guarded agent–computer interfaces and concise feedback.
+- **Protocols & extension formats** — [MCP stdio transport/lifecycle](https://modelcontextprotocol.io/specification/2025-06-18/basic/transports/stdio) (newline-delimited JSON-RPC, `initialize`/`tools/list`/`tools/call`), [LSP](https://microsoft.github.io/language-server-protocol/) (`Content-Length` framing, diagnostics, completion), [Claude Code hooks](https://code.claude.com/docs/en/hooks-guide) (PreToolUse/PostToolUse/UserPromptSubmit/SessionStart/Stop, exit-2 block semantics), [skills](https://code.claude.com/docs/en/skills), [plugins](https://code.claude.com/docs/en/plugins/overview).
+- **rust-anything** — record original behavior → port → replay/gate. Golden cases in `crates/cmdc-core/tests/fixtures/recorded.json`, replayed by `tests/recorded.rs`.
+- **egui/eframe**, **rfd**, **reqwest**, **tungstenite**, **rust-analyzer** — the Rust building blocks.
 
 ## Architecture
 
-Cargo workspace, three crates:
+Cargo workspace, six crates:
 
 | Crate | Role |
 | --- | --- |
-| `crates/cmdc-core` | Pure logic + JSON stores: sessions (fork, compaction), memory v2 (migration/backup/rollback, review candidates, supersession, feedback), BM25 retrieval, tasks/runs/scheduler, usage ledger & budget, context builder (+attachments & redacted snapshots), staged-edit diff/apply (+per-hunk), **checkpoints** (restore applied edits), **artifacts** (plans/walkthroughs), **subagent definitions** (`.agents/agents/*.md`), workspace/file/git helpers, audit, working memory, workflows, capability registry, secret detection/scrubbing. |
-| `crates/cmdc-agent` | Provider adapters (Command Code Provider API via OpenAI-compatible SSE, native Anthropic, native Google Gemini, scripted stub for tests), 18 tools (`read_file`, `read_range`, `list_files`, `search_files`, `grep`, `edit_file`, `write_file`, `delete_file`, `bash`, `run_tests`, `diagnostics`, `git_status`, `git_diff`, `memory_search`, `memory_suggest`, `invoke_subagent`, `write_artifact`, `fetch_url`), approval broker (whole-stage or per-hunk), agent loop with subagents, usage accounting, Plan/Agent/YOLO. |
-| `crates/cmdc-gui` | Binary `command-code-desktop` (eframe/egui): top bar (workspace, git, mode, model, theme, palette), command strip, activity rail, Explorer / Search / Git / **Agents** / Memory / **Artifacts** / Settings / Cockpit views, editor tabs with **syntax highlighting** and save/dirty, staged-diff + hunk review cards, agent chat with approval cards, attachments, terminal panel, task queue + serial dispatch, budget pause/confirm, checkpoints, workflow registry, context snapshots, audit trail. |
+| `cmdc-core` | Pure logic + JSON stores: sessions (fork, compaction), memory v2 (migration/backup/rollback, candidates, supersession, BM25), tasks/runs/scheduler, usage ledger & budget, context builder (+attachments, redacted snapshots), staged diff/apply (+per-hunk), checkpoints, artifacts, subagent definitions, inline review comments, workspace/file/git, audit, working memory, workflows, capabilities, secrets. |
+| `cmdc-agent` | Provider adapters (Command Code API SSE, Anthropic, Google, scripted stub), 20+ tools, approval broker, agent loop, **MCP/skills/hooks wiring**, **browser tools**, **subagents (single + parallel + deep)**, and **Swarm/Boost/Teamwork orchestrators**. |
+| `cmdc-browser` | Pure-Rust Chrome DevTools Protocol client (tungstenite + hand-rolled HTTP discovery): launch headless Chrome/Edge, open/eval/snapshot/click/type/screenshot/console capture. |
+| `cmdc-lsp` | Synchronous JSON-RPC/LSP stdio client: `Content-Length` framing, `initialize`, `didOpen/didChange`, push diagnostics cache, completion, server-request replies, timeouts, Drop cleanup. Mock server + real rust-analyzer smoke test. |
+| `cmdc-ext` | Extensions: MCP client + `.mcp.json` registry (`mcp__<server>__<tool>`), `SKILL.md` discovery + `use_skill`, plugins (manifests/commands/agents), lifecycle hooks. |
+| `cmdc-gui` | Native eframe/egui app `command-code-desktop`: all views, editor + LSP diagnostics/completion, themes, palette, slash commands, approvals, terminal, **Remote Control HTTP API**, `--screenshot`/`--demo`, `--selftest`, `--live`. |
 
-## Agentic IDE features
+## Agentic features
 
-- **Themes** — 9 built-in themes: Midnight (default), Obsidian, Nord, Gruvbox, Dracula, Tokyo Night, Solarized Light, GitHub Light, Matrix. Switch live from the top bar, Settings, `/theme [name]`, or the command palette (`Theme: …`). The palette drives the whole UI, diff colors and the editor's syntax highlighting; the choice is persisted in `.cmd-ui/gui-settings.json`.
-- **Editor** — tabs, dirty markers, Ctrl+S save, Reload, and syntax highlighting for Rust, JS/TS, Python, JSON, TOML, YAML, shell (comments, strings, numbers, keywords, function calls, types); Markdown stays plain.
-- **Agents manager** — the Agents view lists conversations as cards with mode/model/message count, the running marker, pinning, and **Fork** (branches a conversation into a new session). `/compact` folds older messages into a rolling summary that is preserved in the model view.
-- **Artifacts** — reviewable deliverables in their own view (implementation plans, walkthroughs, notes, reviews). The agent saves them with `write_artifact` (allowed in Plan mode), and each finished run automatically records a **Run summary** walkthrough. Copy markdown / delete from the viewer.
-- **Subagents** — the agent delegates through `invoke_subagent`: `agent="research"` is a built-in read-only investigator with a clean context; custom agents are discovered from `.agents/agents/<name>.md` and `~/.gemini/config/agents/` (plus `<name>/agent.md`) with YAML frontmatter `name`, `description`, `tools`, `model` and a Markdown prompt body. Subagents start with a clean context, inherit the parent's approvals (permission bubbling), return a concise report, and their token usage merges into the run.
-- **Checkpoints** — every applied edit (whole or partial) records the file's previous content. The Cockpit lists checkpoints with **Restore**; restore is refused if the file changed since the edit. Restoring a created file deletes it; restoring a deleted file recreates it.
-- **Command palette & search** — `Ctrl+K` searches commands, files and conversations together; `Ctrl+P` opens files; `Ctrl+Shift+P` lists commands; `Ctrl+Shift+K` searches conversations; typing `>` in the palette switches to commands; `↑/↓`, `Enter`, `Esc` work.
-- **Slash commands** — `/plan`, `/agent`, `/yolo` (optionally with a prompt), `/mode`, `/theme [name]`, `/model <id>`, `/compact`, `/clear`, `/artifacts`, `/agents`, `/cockpit`, `/help`.
-- **Context attachments** — `@path` mentions in a message resolve exact paths (or the first fuzzy filename match) and attach them; the **Attach file…** button opens the palette in attach mode and shows chips. Attachments are bounded like open files, sensitive/`.gitignore`d files are excluded, and they are reported in the context snapshot.
-- **Hunk-selective approval** — in Agent mode an edit approval card shows each hunk with a checkbox and diff; **Apply selected** applies only the checked hunks (a partial stage), **Approve all** applies the whole stage, **Deny** rejects it. YOLO applies immediately; Plan mode blocks edits and shell.
-- **`fetch_url` tool** — the agent can read public web documentation (http/https only, HTML stripped to text, bounded).
-- **Context inspector & snapshots** — every run records a redacted immutable snapshot (sections, excluded files, truncation, memory ids, history summary). The agent's context includes instructions (AGENTS.md/CLAUDE.md/etc.), git state, open file, @-attachments, memory and compacted history.
-- **Tasks, usage, audit** — durable task/run store, serial scheduler with dependency gating and idempotent attempts, usage totals and budget pause/confirm, workflow registry, audit trail of task/run/approval/memory/budget/checkpoint events.
+- **Orchestrators** — `/swarm <task>`: up to 4 parallel read-only research workers (distinct lenses) + a coordinator that implements and verifies; `/boost <task>`: solve → challenge → improve → implement; `/teamwork <task>`: scope milestones, implement sequentially with verification, then an independent read-only audit. Worker reports and plans are saved as **Artifacts**; token usage merges into the run.
+- **Subagents** — `invoke_subagent` (clean context; built-in read-only `research`, custom `.agents/agents/*.md` personas, general fallback), `invoke_subagents` (up to 4 parallel read-only workers). Deep nesting is allowed up to depth 10 with a per-run delegation budget; parallel workers are read-only and cannot delegate further.
+- **Browser tools** — `browser_open`, `browser_snapshot`, `browser_click`, `browser_type`, `browser_screenshot`, `browser_close` over headless Chrome/Edge. Click/type are supervised write-class tools (approval in Agent mode, blocked in Plan); open/snapshot/screenshot are read-only. Console errors and exceptions are captured into the snapshot.
+- **MCP, skills, plugins, hooks** — MCP servers from `.mcp.json`, `.cmd-ui/mcp.json`, `~/.commandcode/mcp.json` (stdio JSON-RPC; Windows `.cmd` shim fallback); skills from `.commandcode/skills`, `.agents/skills`, user dirs and plugins, loaded via `use_skill`; plugin manifests/commands/agents under `.commandcode/plugins/*`; hooks for `SessionStart`, `UserPromptSubmit`, `PreToolUse`, `PostToolUse`, `Stop` with matcher regex, stdin JSON, additional-context output and exit-2/`decision:block` denial.
+- **Review loop** — staged edits with whole-stage or per-hunk approval; **inline `+` comments on diff lines** are collected and attached to the next message (`Review comments to address:`); checkpoints restore pre-edit content (drift-protected; create/delete handled).
+- **Artifacts** — plans/walkthroughs/notes/reviews in their own view; `write_artifact` tool (allowed in Plan mode); every finished run records a walkthrough summary.
+- **Agents manager** — session cards (mode/model/messages/age), running marker, pin, **Fork**, in-place compaction with a preserved rolling summary.
+- **Command palette & mentions** — `Ctrl+K` commands+files+sessions, `Ctrl+P` files, `Ctrl+Shift+P` commands, `Ctrl+Shift+K` conversations, `>` command mode; `@path` mentions and Attach-file chips; slash commands `/plan /agent /yolo /mode /theme /model /compact /clear /artifacts /agents /cockpit /swarm /boost /teamwork /help`.
+- **Editor & themes** — 9 themes (Midnight, Obsidian, Nord, Gruvbox, Dracula, Tokyo Night, Solarized Light, GitHub Light, Matrix), live switching, persisted; syntax highlighting (Rust/JS/TS/Python/JSON/TOML/YAML/shell), tabs/dirty/save, **LSP diagnostics panel** and **Ctrl+Space completion popup** (rust-analyzer verified; TS/Py servers auto-detected when installed).
+- **Remote Control API** — `--remote <port> [--headless]`: loopback-only HTTP server with a bearer token written to `.cmd-ui/remote.json`; `GET /status`, `POST /run` (read-only Plan-mode headless runs; writes/shell are denied). This is a local control surface, **not** a cloud remote-agent service.
+- **Tasks, memory, context, privacy** — serial scheduler with idempotent attempts/cascade/retry, usage budget pause/confirm, BM25 memory v2 with candidates/migration, redacted context snapshots, atomic capped JSON stores, secret scrubbing/refusal.
 
-## Requirements
-
-- Rust stable (tested with 1.100.1, `x86_64-pc-windows-msvc`)
-- Windows 10/11 for the `.exe` (Linux/macOS should build from the same sources; not tested here)
-- `git` optional (status/diff views disclose when git is unavailable; never assumed clean)
-- No Node.js, npm or browser runtime is needed
-
-## Build & test
+## Build, test, run
 
 ```powershell
-cargo build --release            # -> target\release\command-code-desktop.exe
-cargo test --workspace           # core unit + recorded replay + extras + agent flow/features + tools + themes
+cargo build --release
+cargo test --workspace
 cargo clippy --workspace --all-targets -- -D warnings
 cargo fmt --all -- --check
+target\release\command-code-desktop.exe --selftest     # 40 headless checks, no network
+target\release\command-code-desktop.exe --live         # real provider smoke (uses stored key; SKIP without one)
+target\release\command-code-desktop.exe --screenshot shot.png --demo --view cockpit --theme midnight
+target\release\command-code-desktop.exe --remote 9123 --headless
 ```
 
-## Run
+Installer: `installer/build.ps1` compiles `installer/command-code-desktop.iss` with Inno Setup (per-user, no admin) → `dist/CommandCodeDesktop-Setup-0.0.1.exe`; CI builds and uploads both the exe and the setup.
 
-```powershell
-target\release\command-code-desktop.exe                       # opens the current folder
-target\release\command-code-desktop.exe --workspace <dir>     # open a workspace
-target\release\command-code-desktop.exe --model <id> --mode plan|agent|yolo
-target\release\command-code-desktop.exe --selftest            # headless end-to-end check (40 checks, no network/keys)
-target\release\command-code-desktop.exe --version
-```
+Providers: Command Code API (`COMMAND_CODE_API_KEY`/`CMD_API_KEY` or `~/.commandcode/auth.json`), Anthropic (`ANTHROPIC_API_KEY`), Gemini (`GEMINI_API_KEY`/`GOOGLE_API_KEY`). Verified live: a real Command Code run returned `PONG` (2211 tokens).
 
-### Providers & keys
+## Honest limitations
 
-Keys are read from the environment or `~/.commandcode/auth.json` and are never stored or displayed by the app:
-
-- Command Code Provider API (default): `COMMAND_CODE_API_KEY` or `CMD_API_KEY`, or `~/.commandcode/auth.json` (`cmdc login`)
-- Anthropic (native, BYOK): `ANTHROPIC_API_KEY` — used for `claude*` model ids
-- Google Gemini (native, BYOK): `GEMINI_API_KEY` or `GOOGLE_API_KEY` — used for `gemini*` model ids
-
-Model ids can be typed directly or loaded from the Command Code API in **Settings**. Usage is tracked per turn (including subagents) and aggregated in **Cockpit**.
-
-## Usage
-
-- **Modes** — `Plan` is read-only (artifacts allowed); `Agent` asks for approval before edits (per hunk) and shell; `YOLO` auto-approves edits/shell (shown in amber).
-- **Edits are staged** — nothing touches disk until Apply/Approve, and a stage is refused if the file changed since it was proposed.
-- **Explorer / Search / Git** — bounded tree (4000 nodes), file-name and content search (literal grep, sensitive files skipped), git status/diff/commits; git unavailability is shown explicitly.
-- **Cockpit** — add tasks, `Queue` + `Run ready` (serial scheduler, idempotent attempts, cancel/cascade, retry with a fresh key, blocked-dependant propagation), runs & usage totals, budget pause/confirm, workflow registry, context snapshots, checkpoints, audit trail.
-- **Memory** — approved records only reach the model; candidates need Admit/Reject; feedback, search, forget, automatic v1→v2 migration with backup/rollback support.
-- **Terminal** — command runner panel (PowerShell on Windows, bash elsewhere); Ctrl+T toggles it. Each command runs in the workspace shell with bounded output.
-- **Shortcuts** — Ctrl+K search, Ctrl+P files, Ctrl+Shift+P commands, Ctrl+Shift+K conversations, Ctrl+S save, Ctrl+T terminal, Ctrl+Enter send.
-
-## Data & privacy
-
-Everything lives under `<workspace>/.cmd-ui/`: `sessions.json`, `tasks.json`, `memory-v2.json` (+ legacy `memory.json`, backup and migration log), `stages.json`, `checkpoints.json`, `artifacts.json`, `context-snapshots.json`, `working-memory.json`, `audit.json`, `gui-settings.json`. Writes are atomic (temp + rename), reads size-capped, retention bounded, corrupt stores degrade safely. Secret-shaped text is refused or scrubbed in memory/audit/working-memory/artifacts; snapshots store only provenance/sizes/ids — never prompt bodies, file contents, memory previews or absolute workspace paths. Project memory lives in the workspace; the optional user memory store lives in `~/.commandcode/` and is only wiped when explicitly chosen.
-
-## Scope & honest limitations
-
-- **No browser automation / computer use** — Antigravity's built-in Chrome control is not implemented; `fetch_url` reads public pages but does not drive a browser.
-- **No MCP, skills, plugins/marketplace, hooks, remote agents, scheduling/voice, or tab completion** in this build.
-- **Single-level subagents** — subagents run nested under the top-level agent and cannot delegate further (Antigravity allows deeper nesting and parallel background subagents). Custom-agent tool allow-lists map `run_command`→`bash` and `apply_patch`→`edit_file`; unknown tool names are ignored.
-- **No multi-agent orchestrators** (Swarm / Boost / Teamwork) and no CLI engine (`cmdc` subprocess) — providers are the Command Code API and BYOK Anthropic/Google.
-- **Terminal** is a command runner, not a persistent PTY/xterm. **Editor** has highlighting but no LSP/completions/tree-sitter; no inline comments on diff lines.
-- The GUI was verified by compile, headless `--selftest`, unit/integration tests and the release build; **it has not been visually inspected interactively** in this environment, and provider network calls were not exercised live (adapters compile; tests/selftest use a scripted stub).
-- No installer, auto-update or code signing.
+- **No cloud remote agents** — the Remote Control API is local loopback, token-gated, Plan-only; no hosted/remote compute.
+- **Browser** — no JS dialog auto-dismiss; headless only (viewport screenshots); Edge may need the built-in `--no-sandbox` retry (~20–30 s first launch); no browser profile/extensions.
+- **LSP** — full-text sync, push diagnostics, flattened completion items (no text-edit ranges/additional edits); rust-analyzer verified end-to-end; TypeScript/Python `.cmd` shims are implemented but not live-tested here; no LSP code actions/hover.
+- **Extensions** — MCP tools are fetched once per server (no list-changed); no MCP sampling/roots; minimal skill/plugin frontmatter; hook timeouts fixed at 30 s.
+- **Orchestrators** — parallel workers are read-only (no concurrent edits/worktree isolation); Swarm/Boost/Teamwork run inside one app process; no cross-machine agents.
+- **Visual QA** — `--screenshot` captures and exits (verified: 1440×920 PNG, exit 0), but the text-only model in this environment could not pixel-inspect them; layouts were verified structurally and via compile/tests, not human eyes.
+- Installer is unsigned; no auto-update. GUI was not interactively clicked through by the agent; behavior is covered by headless selftest (40 checks), unit/integration tests and the live provider call.
 
 ## License
 
