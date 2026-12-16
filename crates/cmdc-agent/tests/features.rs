@@ -98,8 +98,8 @@ fn subagent_runs_with_clean_context_and_counts_usage() {
         .filter_map(|t| t["function"]["name"].as_str())
         .collect();
     assert!(
-        !nested_tools.contains(&"invoke_subagent"),
-        "no nested delegation"
+        nested_tools.contains(&"invoke_subagent"),
+        "depth-1 subagents may delegate further"
     );
     assert!(
         !nested_tools.contains(&"write_file"),

@@ -1,0 +1,9 @@
+[package]
+name = "cmdc-lsp"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Self-contained JSON-RPC/LSP client over stdio for Command Code Desktop: editor diagnostics and completion"
+
+[dependencies]
+serde_json.workspace = true

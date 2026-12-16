@@ -8,9 +8,11 @@ use cmdc_agent::provider::{
     list_cc_models, provider_for_model, provider_status as agent_provider_status,
 };
 use cmdc_agent::{
-    run_agent, AgentEvent, AgentRun, ApprovalRequest, Approver, Decision, DEFAULT_MODEL,
+    run_agent, run_orchestration, AgentEvent, AgentRun, ApprovalRequest, Approver, Decision,
+    OrchestrationConfig, OrchestrationKind, ProviderFactory, DEFAULT_MODEL,
 };
 use cmdc_core::jsutil::{base36, cap_str, now_ms};
+use cmdc_core::review::{self, ReviewComment};
 use cmdc_core::sessions::{compact_history, Message, SessionStore};
 use cmdc_core::store::{atomic_write, cmd_ui_dir, read_capped};
 use cmdc_core::task_store::TaskStore;
@@ -197,10 +199,199 @@ fn palette_commands() -> Vec<(String, String, String)> {
         ("confirm_budget", "Cockpit: confirm usage budget", ""),
         ("restore_checkpoint", "Restore last checkpoint", ""),
         ("refresh", "Refresh tree, git, artifacts, checkpoints", ""),
+        (
+            "swarm_prompt",
+            "Orchestrate: Swarm (parallel workers → coordinator) — /swarm <task>",
+            "",
+        ),
+        (
+            "boost_prompt",
+            "Orchestrate: Boost (solve → challenge → improve) — /boost <task>",
+            "",
+        ),
+        (
+            "teamwork_prompt",
+            "Orchestrate: Teamwork (milestones → audit) — /teamwork <task>",
+            "",
+        ),
+        ("clear_comments", "Clear review comments", ""),
     ] {
         v.push((id.to_string(), label.to_string(), shortcut.to_string()));
     }
     v
+}
+
+/// Save an egui screenshot as a PNG (RGBA8).
+pub fn save_screenshot(img: &egui::ColorImage, path: &std::path::Path) {
+    let [w, h] = img.resolution();
+    let mut rgba = Vec::with_capacity(w * h * 4);
+    for px in img.pixels() {
+        rgba.extend_from_slice(&[px.r(), px.g(), px.b(), px.a()]);
+    }
+    if let Some(parent) = path.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    if let Some(buf) = image::RgbaImage::from_raw(w as u32, h as u32, rgba) {
+        let _ = buf.save(path);
+    }
+}
+
+/// Create a demo workspace with sample files and stores for `--screenshot --demo`.
+pub fn seed_demo_workspace() -> String {
+    let base =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/screenshot-demo");
+    let _ = std::fs::remove_dir_all(&base);
+    let root = base.display().to_string();
+    let _ = std::fs::create_dir_all(base.join("src"));
+    let _ = std::fs::create_dir_all(base.join("tests"));
+    let _ = std::fs::create_dir_all(base.join("docs"));
+    let _ = std::fs::create_dir_all(base.join(".agents").join("agents"));
+    let _ = std::fs::create_dir_all(base.join(".commandcode").join("skills").join("example"));
+    let _ = std::fs::write(base.join("AGENTS.md"), "# Workspace rules\n- Keep functions small and testable.\n- Prefer std over extra dependencies.\n");
+    let _ = std::fs::write(
+        base.join("README.md"),
+        "# Demo project\n\nA small Rust service used to demo Command Code Desktop.\n",
+    );
+    let _ = std::fs::write(base.join(".agents").join("agents").join("reviewer.md"), "---\nname: reviewer\ndescription: Reviews diffs for correctness and regressions\ntools: [read_file, grep, git_diff]\n---\n\nYou are a careful code reviewer. Report concrete findings with file paths.\n");
+    let _ = std::fs::write(base.join(".commandcode").join("skills").join("example").join("SKILL.md"), "---\nname: release-checklist\ndescription: Steps to verify before a release\n---\n\nRun the tests, check the changelog, tag the release.\n");
+    let main_rs = "use std::collections::HashMap;\n\n/// Retry a fallible operation with exponential backoff.\npub fn retry<T, E, F>(mut op: F) -> Result<T, E>\nwhere\n    F: FnMut() -> Result<T, E>,\n{\n    let mut attempt = 0u32;\n    loop {\n        match op() {\n            Ok(value) => return Ok(value),\n            Err(err) if attempt >= 3 => return Err(err),\n            Err(_) => {\n                attempt += 1;\n                std::thread::sleep(std::time::Duration::from_millis(10 * attempt as u64));\n            }\n        }\n    }\n}\n\npub fn main() {\n    let mut cache: HashMap<&str, u32> = HashMap::new();\n    cache.insert(\"hits\", 42);\n    println!(\"demo: {cache:?}\");\n}\n";
+    let main_before = "use std::collections::HashMap;\n\npub fn main() {\n    let mut cache: HashMap<&str, u32> = HashMap::new();\n    cache.insert(\"hits\", 42);\n    println!(\"demo: {cache:?}\");\n}\n";
+    let _ = std::fs::write(base.join("src").join("main.rs"), main_rs);
+    let _ = std::fs::write(base.join("src").join("lib.rs"), "pub mod retry;\n");
+    let _ = std::fs::write(base.join("tests").join("smoke.rs"), "#[test]\nfn retries_until_success() {\n    let mut n = 0;\n    assert_eq!(1 + 1, 2);\n    n += 1;\n    let _ = n;\n}\n");
+    let _ = std::fs::write(
+        base.join("docs").join("guide.md"),
+        "# Guide\n\nHow the demo service is structured.\n",
+    );
+    let mut tasks = TaskStore::load(&root);
+    let _ = tasks.create_plan(&json!([
+        { "id": "t1", "goal": "Add a retry helper to src/main.rs", "priority": 3, "acceptanceCriteria": ["manual edit shows a diff stage"] },
+        { "id": "t2", "goal": "Add a smoke test for retry", "priority": 2, "dependencies": ["t1"] },
+        { "id": "t3", "goal": "Document the retry helper in README", "priority": 1 }
+    ]));
+    let _ = tasks.set_budget(50000.0);
+    let _ = tasks.confirm_budget();
+    if let Ok((run, true)) = scheduler::queue_task(
+        &mut tasks,
+        "t1",
+        Some("demo-attempt"),
+        "api",
+        "agent",
+        Some("deepseek/deepseek-v4-flash"),
+        "agent",
+    ) {
+        let _ = tasks.set_task_status("t1", "running");
+        let _ = tasks.set_run_status(run["id"].as_str().unwrap_or(""), "running", &json!({}));
+    }
+    tasks.save();
+    let _ = memory::create_item(
+        "Prefer small focused commits",
+        "project",
+        &root,
+        &json!({ "type": "preference", "source": "manual" }),
+    );
+    let _ = memory::create_item(
+        "The service targets Rust 2021 and std only",
+        "project",
+        &root,
+        &json!({ "type": "constraint" }),
+    );
+    let _ = memory::add_candidate(
+        "Add a workspace-level AGENTS.md rule about retries",
+        "project",
+        &root,
+        &json!({ "type": "convention" }),
+    );
+    let _ = artifacts::create(&root, "implementation_plan", "Retry helper plan", "# Retry helper plan\n\n1. Add `retry` to `src/main.rs`.\n2. Add a smoke test.\n3. Document it in the README.\n\n## Notes\nThe helper retries up to 3 times with backoff.", Some("run-demo"), Some("t1"), Some("sess-demo"), "agent");
+    let _ = artifacts::create(&root, "walkthrough", "Run summary: add the retry helper", "# What changed\n- Added `retry` in `src/main.rs`.\n- Added `tests/smoke.rs`.\n\n# Verification\n- `cargo test` (demo)\n", Some("run-demo2"), None, Some("sess-demo"), "auto-summary");
+    let _ = checkpoints::record(
+        &root,
+        Some("run-demo"),
+        Some("sess-demo"),
+        Some("stage-demo"),
+        "src/main.rs",
+        main_before,
+        main_rs,
+    );
+    audit::append(
+        &root,
+        "task.created",
+        "user",
+        "Task created: Add a retry helper to src/main.rs",
+        None,
+    );
+    audit::append(
+        &root,
+        "run.started",
+        "scheduler",
+        "Task t1 started",
+        Some(&json!({ "runId": "run-demo", "taskId": "t1" })),
+    );
+    let _ = staging::create_stage(
+        &root,
+        Some("run-demo"),
+        Some("sess-demo"),
+        "src/main.rs",
+        "edit_file",
+        main_before,
+        main_rs,
+    );
+    let mut sess = SessionStore::load(&root);
+    let sid = sess
+        .new_session(
+            &root,
+            "Polish the retry helper",
+            "agent",
+            Some("deepseek/deepseek-v4-flash"),
+            None,
+            None,
+            None,
+        )
+        .id
+        .clone();
+    sess.append_message(
+        &sid,
+        "user",
+        "Make retry() in src/main.rs cleaner and handle a success on the last attempt.",
+        Default::default(),
+    );
+    sess.append_message(&sid, "assistant", "I reviewed src/main.rs. The retry loop works, but the backoff calculation can be clearer. I proposed a staged edit and flagged the edge case in a review comment.", Default::default());
+    sess.save(&root);
+    let mut wm = WorkingMemory::load(&root);
+    let _ = wm.append(
+        "run-demo",
+        "fact",
+        "The demo project targets Rust 2021 with std only",
+        "agent",
+        None,
+        false,
+        Some("t1"),
+    );
+    wm.save();
+    root
+}
+#[derive(Clone, Debug, Default)]
+pub struct LaunchOptions {
+    pub root: String,
+    pub model: Option<String>,
+    pub mode: Option<String>,
+    pub theme: Option<String>,
+    pub view: Option<String>,
+    pub screenshot: Option<std::path::PathBuf>,
+    pub demo: bool,
+}
+
+#[derive(Clone)]
+struct CommentDraft {
+    path: String,
+    line: usize,
+    text: String,
+}
+
+struct ScreenshotPlan {
+    path: std::path::PathBuf,
+    frames_left: u32,
+    requested: bool,
 }
 
 pub struct App {
@@ -264,6 +455,9 @@ pub struct App {
     new_task_priority: String,
     status: String,
     error: String,
+    review_comments: Vec<ReviewComment>,
+    comment_draft: Option<CommentDraft>,
+    screenshot: Option<ScreenshotPlan>,
 }
 
 fn default_models() -> Vec<String> {
@@ -312,7 +506,7 @@ fn load_icon() -> egui::IconData {
     }
 }
 
-pub fn run_gui(root: String, model: Option<String>, mode: Option<String>) -> eframe::Result<()> {
+pub fn run_gui(opts: LaunchOptions) -> eframe::Result<()> {
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_inner_size([1440.0, 920.0])
@@ -323,17 +517,15 @@ pub fn run_gui(root: String, model: Option<String>, mode: Option<String>) -> efr
     eframe::run_native(
         "Command Code Desktop",
         options,
-        Box::new(move |cc| Ok(Box::new(App::new(cc, root, model, mode)))),
+        Box::new(move |cc| Ok(Box::new(App::new(cc, &opts)))),
     )
 }
 
 impl App {
-    fn new(
-        cc: &eframe::CreationContext<'_>,
-        root: String,
-        model: Option<String>,
-        mode: Option<String>,
-    ) -> App {
+    fn new(cc: &eframe::CreationContext<'_>, opts: &LaunchOptions) -> App {
+        let root = opts.root.clone();
+        let model = opts.model.clone();
+        let mode = opts.mode.clone();
         cc.egui_ctx.set_visuals(egui::Visuals::dark());
         cc.egui_ctx.all_styles_mut(|style| {
             style.spacing.item_spacing = egui::vec2(8.0, 5.0);
@@ -391,7 +583,7 @@ impl App {
             .collect();
         let file_index = collect_files(&tree);
         let providers = agent_provider_status();
-        App {
+        let mut app = App {
             root,
             model,
             mode,
@@ -456,7 +648,123 @@ impl App {
             new_task_priority: "0".into(),
             status: "Ready.".into(),
             error: String::new(),
+            review_comments: vec![],
+            comment_draft: None,
+            screenshot: None,
+        };
+        app.post_launch(opts);
+        app
+    }
+
+    fn post_launch(&mut self, opts: &LaunchOptions) {
+        if let Some(v) = &opts.view {
+            match v.to_lowercase().as_str() {
+                "cockpit" => self.view = View::Cockpit,
+                "explorer" => {
+                    self.view = View::Explorer;
+                    self.refresh_tree();
+                }
+                "search" => self.view = View::Search,
+                "git" => {
+                    self.view = View::Git;
+                    self.refresh_git();
+                }
+                "agents" | "sessions" => {
+                    self.view = View::Sessions;
+                    self.refresh_sessions();
+                }
+                "memory" => {
+                    self.view = View::Memory;
+                    self.refresh_memory();
+                }
+                "artifacts" => {
+                    self.view = View::Artifacts;
+                    self.refresh_artifacts();
+                }
+                "settings" => self.view = View::Settings,
+                "review" => self.view = View::Explorer,
+                _ => {}
+            }
         }
+        if let Some(t) = &opts.theme {
+            self.pending_theme = Some(t.clone());
+        }
+        if opts.screenshot.is_some() {
+            if opts.demo {
+                self.apply_demo(opts.view.as_deref() == Some("review"));
+            }
+            self.screenshot = Some(ScreenshotPlan {
+                path: opts.screenshot.clone().unwrap_or_default(),
+                frames_left: 30,
+                requested: false,
+            });
+        }
+    }
+
+    fn apply_demo(&mut self, review: bool) {
+        self.refresh_tree();
+        self.refresh_git();
+        self.refresh_memory();
+        self.refresh_sessions();
+        self.refresh_audit();
+        self.refresh_artifacts();
+        self.refresh_checkpoints();
+        self.refresh_stages();
+        self.refresh_subagents();
+        self.current_session = self
+            .sessions
+            .first()
+            .and_then(|s| s["id"].as_str().map(|x| x.to_string()));
+        self.chat = vec![
+            ChatItem { kind: ChatKind::User, text: "Make retry() in src/main.rs cleaner and handle a success on the last attempt.".into() },
+            ChatItem { kind: ChatKind::Tool, text: "▶ read_file — Read src/main.rs".into() },
+            ChatItem { kind: ChatKind::Tool, text: "✓ read_file — 24 lines".into() },
+            ChatItem { kind: ChatKind::Assistant, text: "I reviewed src/main.rs. The retry loop works, but the backoff expression is hard to read and the error is dropped too early. I proposed a staged edit that extracts the backoff calculation and preserves the original error after the last attempt.".into() },
+            ChatItem { kind: ChatKind::Tool, text: "▶ edit_file — Edit src/main.rs".into() },
+            ChatItem { kind: ChatKind::Tool, text: "✓ edit_file — Applied 1 of 2 hunks (awaiting your approval for the rest)".into() },
+            ChatItem { kind: ChatKind::Info, text: "Open review: 1 inline comment attached to this conversation".into() },
+        ];
+        self.input =
+            "Now add a doc comment explaining the backoff cap and cover it with a test.".into();
+        self.attachments = vec!["src/main.rs".into()];
+        self.review_comments = vec![ReviewComment {
+            path: "src/main.rs".into(),
+            line: 12,
+            text: "Keep the retry cap configurable (max_attempts: u32) instead of hardcoding 3."
+                .into(),
+        }];
+        self.open_file("src/main.rs");
+        if review {
+            if let Some(stage) = self
+                .stages
+                .iter()
+                .find(|s| s["status"].as_str() == Some("pending"))
+                .cloned()
+            {
+                let stage_id = stage["id"].as_str().unwrap_or("").to_string();
+                let path = stage["path"].as_str().unwrap_or("").to_string();
+                self.hunk_sel = vec![true; stage["hunks"].as_array().map(|a| a.len()).unwrap_or(0)];
+                self.pending_approval = Some(ApprovalRequest {
+                    kind: "edit".into(),
+                    summary: format!(
+                        "edit_file {} (+{} -{})",
+                        path,
+                        stage["add"].as_i64().unwrap_or(0),
+                        stage["del"].as_i64().unwrap_or(0)
+                    ),
+                    path: Some(path),
+                    before: stage["before"].as_str().map(|s| s.to_string()),
+                    after: stage["after"].as_str().map(|s| s.to_string()),
+                    command: None,
+                    stage_id: Some(stage_id),
+                });
+            }
+            self.chat.push(ChatItem {
+                kind: ChatKind::Info,
+                text: "Approval needed: review the hunks and approve or deny.".into(),
+            });
+        }
+        self.status = "Demo workspace loaded.".into();
     }
 
     fn save_settings(&self) {
@@ -913,6 +1221,23 @@ impl App {
                     self.status = "No checkpoints to restore.".into();
                 }
             }
+            "swarm_prompt" => {
+                self.input = "/swarm ".into();
+                self.status = "Type the task after /swarm and press Ctrl+Enter.".into();
+            }
+            "boost_prompt" => {
+                self.input = "/boost ".into();
+                self.status = "Type the task after /boost and press Ctrl+Enter.".into();
+            }
+            "teamwork_prompt" => {
+                self.input = "/teamwork ".into();
+                self.status = "Type the task after /teamwork and press Ctrl+Enter.".into();
+            }
+            "clear_comments" => {
+                self.review_comments.clear();
+                self.comment_draft = None;
+                self.status = "Review comments cleared.".into();
+            }
             "refresh" => {
                 self.refresh_tree();
                 self.refresh_git();
@@ -1061,7 +1386,7 @@ impl App {
             "/help" => {
                 self.chat.push(ChatItem {
                     kind: ChatKind::Info,
-                    text: "Slash commands: /plan [prompt], /agent [prompt], /yolo [prompt], /mode [plan|agent|yolo], /theme [name], /model <id>, /compact, /clear, /artifacts, /agents, /cockpit, /help. Use @path to attach files to a message. Ctrl+K search palette, Ctrl+P files, Ctrl+Shift+P commands.".into(),
+                    text: "Slash commands: /plan [prompt], /agent [prompt], /yolo [prompt], /mode [plan|agent|yolo], /theme [name], /model <id>, /compact, /clear, /artifacts, /agents, /cockpit, /help. Orchestrators: /swarm <task> (parallel read-only workers + coordinator), /boost <task> (solve → challenge → improve → implement), /teamwork <task> (milestones + audit). Use @path to attach files, + on diff lines to comment. Ctrl+K search palette, Ctrl+P files, Ctrl+Shift+P commands.".into(),
                 });
                 SlashOutcome::Handled
             }
@@ -1245,12 +1570,37 @@ impl App {
         }
         self.input.clear();
         self.error.clear();
-        if text.starts_with('/') {
+        // Orchestration commands run before the generic slash handler.
+        let mut orchestration: Option<OrchestrationKind> = None;
+        {
+            let mut parts = text.splitn(2, char::is_whitespace);
+            let first = parts.next().unwrap_or("");
+            if let Some(kind) = OrchestrationKind::parse(first) {
+                let rest = parts.next().unwrap_or("").trim().to_string();
+                if rest.is_empty() {
+                    self.chat.push(ChatItem {
+                        kind: ChatKind::Info,
+                        text: format!(
+                            "Usage: {} <task> — e.g. {} \"add retry logic to the HTTP client\"",
+                            first, first
+                        ),
+                    });
+                    return;
+                }
+                orchestration = Some(kind);
+                text = rest;
+            }
+        }
+        if orchestration.is_none() && text.starts_with('/') {
             match self.handle_slash(&text) {
                 SlashOutcome::Handled => return,
                 SlashOutcome::Send(rest) => text = rest,
             }
         }
+        // Review comments collected from diff lines attach to this message.
+        let comments = std::mem::take(&mut self.review_comments);
+        let comment_count = comments.len();
+        let prompt_text = review::append_to_prompt(&text, &comments);
         // ensure a session exists
         let sid = match self
             .current_session
@@ -1284,12 +1634,21 @@ impl App {
             .map(|s| compact_history(s, 12))
             .unwrap_or_default();
         self.session_store
-            .append_message(&sid, "user", &text, Default::default());
+            .append_message(&sid, "user", &prompt_text, Default::default());
         self.session_store.save(&self.root);
         self.chat.push(ChatItem {
             kind: ChatKind::User,
-            text: text.clone(),
+            text: prompt_text.clone(),
         });
+        if comment_count > 0 {
+            self.chat.push(ChatItem {
+                kind: ChatKind::Info,
+                text: format!(
+                    "{} review comment(s) attached to this message.",
+                    comment_count
+                ),
+            });
+        }
         // attachments: explicit chips + @path mentions
         let mut attachments: Vec<(String, String)> = Vec::new();
         for path in self.attachments.clone() {
@@ -1301,6 +1660,13 @@ impl App {
             if !attachments.iter().any(|(p, _)| p == &path) {
                 attachments.push((path, content));
             }
+        }
+        self.attachments.clear();
+        let run_id = format!("run-{}", base36(now_ms() as u64));
+        let mode = self.mode.clone();
+        if let Some(kind) = orchestration {
+            self.spawn_orchestration(kind, prompt_text, mode, run_id, Some(sid));
+            return;
         }
         let mut snapshot_obj = serde_json::Map::new();
         if let Some(tab) = self.tabs.get(self.active_tab) {
@@ -1332,11 +1698,119 @@ impl App {
         } else {
             Some(Value::Object(snapshot_obj))
         };
-        self.attachments.clear();
         let git = Some(self.git.clone());
-        let run_id = format!("run-{}", base36(now_ms() as u64));
-        let mode = self.mode.clone();
-        self.spawn_agent(text, mode, history, snapshot, git, run_id, Some(sid), None);
+        self.spawn_agent(
+            prompt_text,
+            mode,
+            history,
+            snapshot,
+            git,
+            run_id,
+            Some(sid),
+            None,
+        );
+    }
+    fn spawn_orchestration(
+        &mut self,
+        kind: OrchestrationKind,
+        task: String,
+        mode: String,
+        run_id: String,
+        session_id: Option<String>,
+    ) {
+        if self.running {
+            return;
+        }
+        let provider = provider_for_model(&self.model);
+        let pname = provider.name();
+        let configured = match pname.as_str() {
+            "anthropic-native" => self.providers["anthropic"]["configured"]
+                .as_bool()
+                .unwrap_or(false),
+            "google-native" => self.providers["google"]["configured"]
+                .as_bool()
+                .unwrap_or(false),
+            _ => self.providers["commandcode"]["configured"]
+                .as_bool()
+                .unwrap_or(false),
+        };
+        if !configured {
+            let hint = match pname.as_str() {
+                "anthropic-native" => "set ANTHROPIC_API_KEY",
+                "google-native" => "set GEMINI_API_KEY (or GOOGLE_API_KEY)",
+                _ => "set COMMAND_CODE_API_KEY / CMD_API_KEY or run `cmdc login` (writes ~/.commandcode/auth.json)",
+            };
+            let msg = format!(
+                "Provider '{}' is not configured: {}. Use Settings to check status.",
+                pname, hint
+            );
+            self.error = msg.clone();
+            self.chat.push(ChatItem {
+                kind: ChatKind::Error,
+                text: msg.clone(),
+            });
+            if let Some(sid) = session_id {
+                self.session_store.append_message(
+                    &sid,
+                    "assistant",
+                    &format!("[not sent] {}", msg),
+                    Default::default(),
+                );
+                self.session_store.save(&self.root);
+            }
+            self.running = false;
+            return;
+        }
+        let (tx, rx) = mpsc::channel::<GuiMsg>();
+        let (dtx, drx) = mpsc::channel::<Decision>();
+        let cancel = Arc::new(AtomicBool::new(false));
+        let cancel_thread = cancel.clone();
+        let root = self.root.clone();
+        let model = self.model.clone();
+        let mode_thread = mode.clone();
+        let session_thread = session_id.clone();
+        let run_thread = run_id.clone();
+        let max_turns = self.max_turns;
+        let tx_thread = tx.clone();
+        let m = model.clone();
+        let factory: ProviderFactory = Arc::new(move || provider_for_model(&m));
+        let handle = std::thread::spawn(move || {
+            let mut approver = GuiApprover {
+                tx: tx_thread.clone(),
+                rx: drx,
+            };
+            let mut emit = |ev: AgentEvent| {
+                let _ = tx_thread.send(GuiMsg::Event(ev));
+            };
+            let _ = run_orchestration(
+                kind,
+                &root,
+                &mode_thread,
+                &model,
+                factory,
+                &task,
+                session_thread.as_deref(),
+                &run_thread,
+                cancel_thread,
+                max_turns,
+                &mut approver,
+                &mut emit,
+                OrchestrationConfig::default(),
+            );
+        });
+        self.running = true;
+        self.cancel = cancel;
+        self.agent_rx = Some(rx);
+        self.agent_thread = Some(handle);
+        self.decision_tx = Some(dtx);
+        self.pending_approval = None;
+        self.active_run = Some(ActiveRun {
+            run_id,
+            session_id,
+            task_id: None,
+            task_run: None,
+        });
+        self.status = format!("{} orchestration running…", kind.label());
     }
     #[allow(clippy::too_many_arguments)]
     fn spawn_agent(
@@ -3900,6 +4374,12 @@ impl App {
                                     .and_then(|s| s["hunks"].as_array())
                                     .cloned()
                                     .unwrap_or_default();
+                                let stage_path = stage
+                                    .as_ref()
+                                    .and_then(|s| s["path"].as_str())
+                                    .unwrap_or("")
+                                    .to_string();
+                                let mut comment_click: Option<(String, usize)> = None;
                                 if req.kind == "edit" && !hunks.is_empty() {
                                     if self.hunk_sel.len() != hunks.len() {
                                         self.hunk_sel = vec![true; hunks.len()];
@@ -3934,16 +4414,81 @@ impl App {
                                                             .next()
                                                             .unwrap_or(' ');
                                                         let text = l["text"].as_str().unwrap_or("");
-                                                        ui.monospace(
-                                                            RichText::new(format!("{}{}", t, text))
-                                                                .size(11.0)
-                                                                .color(theme::diff_color(t)),
-                                                        );
+                                                        let ln = l["newLn"]
+                                                            .as_u64()
+                                                            .or_else(|| l["oldLn"].as_u64())
+                                                            .unwrap_or(0) as usize;
+                                                        ui.horizontal(|ui| {
+                                                            ui.monospace(
+                                                                RichText::new(format!("{}{}", t, text))
+                                                                    .size(11.0)
+                                                                    .color(theme::diff_color(t)),
+                                                            );
+                                                            let has = self.review_comments.iter().any(|c| {
+                                                                c.path == stage_path && c.line == ln
+                                                            });
+                                                            if ui
+                                                                .small_button(if has { "●" } else { "+" })
+                                                                .on_hover_text(
+                                                                    "Comment on this line (attached to the next message)",
+                                                                )
+                                                                .clicked()
+                                                            {
+                                                                comment_click = Some((stage_path.clone(), ln));
+                                                            }
+                                                        });
                                                     }
                                                 });
                                                 ui.add_space(4.0);
                                             }
                                         });
+                                    if let Some((p, l)) = comment_click {
+                                        self.comment_draft = Some(CommentDraft {
+                                            path: p,
+                                            line: l,
+                                            text: String::new(),
+                                        });
+                                    }
+                                    let mut add_comment = false;
+                                    let mut cancel_comment = false;
+                                    if let Some(draft) = self.comment_draft.as_mut() {
+                                        ui.horizontal(|ui| {
+                                            ui.label(
+                                                RichText::new(format!(
+                                                    "Comment on {} #L{}:",
+                                                    draft.path, draft.line
+                                                ))
+                                                .size(10.0)
+                                                .color(theme::accent()),
+                                            );
+                                            ui.add(
+                                                egui::TextEdit::singleline(&mut draft.text)
+                                                    .hint_text("Feedback for the agent…")
+                                                    .desired_width(220.0),
+                                            );
+                                            if ui.button("Add").clicked() {
+                                                add_comment = true;
+                                            }
+                                            if ui.button("Cancel").clicked() {
+                                                cancel_comment = true;
+                                            }
+                                        });
+                                    }
+                                    if add_comment {
+                                        if let Some(d) = self.comment_draft.take() {
+                                            let text = d.text.trim().to_string();
+                                            if !text.is_empty() {
+                                                self.review_comments.push(ReviewComment {
+                                                    path: d.path,
+                                                    line: d.line,
+                                                    text,
+                                                });
+                                            }
+                                        }
+                                    }
+                                    if cancel_comment {
+                                        self.comment_draft = None;
+                                    }
                                     ui.horizontal(|ui| {
                                         let selected = self.hunk_sel.iter().filter(|b| **b).count();
                                         if ui.button(RichText::new("Approve all").color(theme::ok())).clicked() {
@@ -4043,11 +4588,38 @@ impl App {
                     }
                     ui.label(RichText::new("@path attaches files · /help lists commands").size(10.0).color(theme::dim()));
                 });
+                if !self.review_comments.is_empty() {
+                    ui.horizontal_wrapped(|ui| {
+                        ui.label(
+                            RichText::new(format!("Review comments ({})", self.review_comments.len()))
+                                .size(10.0)
+                                .color(theme::warn()),
+                        );
+                        let mut remove: Option<usize> = None;
+                        for (i, c) in self.review_comments.iter().enumerate() {
+                            if ui
+                                .small_button(format!(
+                                    "{} #L{}: {} ×",
+                                    cap_str(&c.path, 22),
+                                    c.line,
+                                    cap_str(&c.text, 28)
+                                ))
+                                .on_hover_text(format!("{} #L{}\n{}", c.path, c.line, c.text))
+                                .clicked()
+                            {
+                                remove = Some(i);
+                            }
+                        }
+                        if let Some(i) = remove {
+                            self.review_comments.remove(i);
+                        }
+                    });
+                }
                 // input
                 let pressed = ui.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::Enter));
                 let resp = ui.add(
                     egui::TextEdit::multiline(&mut self.input)
-                        .hint_text("Describe what you want… (Ctrl+Enter to send)")
+                        .hint_text("Describe what you want… (@file attaches, /help commands, Ctrl+Enter sends)")
                         .desired_rows(4)
                         .desired_width(f32::INFINITY),
                 );
@@ -4261,6 +4833,29 @@ impl eframe::App for App {
         self.agent_panel(ui);
         self.central(ui);
         self.palette_ui(&ctx);
+        if let Some(plan) = &mut self.screenshot {
+            if !plan.requested {
+                if plan.frames_left > 0 {
+                    plan.frames_left -= 1;
+                    ctx.request_repaint();
+                } else {
+                    plan.requested = true;
+                    plan.frames_left = 240;
+                    let path = plan.path.clone();
+                    ctx.request_screenshot(move |img| {
+                        crate::app::save_screenshot(&img, &path);
+                        std::process::exit(0);
+                    });
+                    ctx.request_repaint();
+                }
+            } else if plan.frames_left > 0 {
+                plan.frames_left -= 1;
+                ctx.request_repaint();
+            } else {
+                eprintln!("screenshot failed: no frame captured");
+                std::process::exit(1);
+            }
+        }
         if self.running {
             ui.ctx()
                 .request_repaint_after(std::time::Duration::from_millis(100));

@@ -2,16 +2,20 @@
 //! for review; bash/run_tests require approval in Agent mode; Plan mode is
 //! read-only; YOLO auto-applies (explicitly higher risk).
 
+use cmdc_browser::{Browser, BrowserConfig};
 use cmdc_core::jsutil::cap_str;
 use cmdc_core::{artifacts, checkpoints, memory, memory_index, staging, workspace};
 use serde_json::{json, Value};
+use std::sync::{Mutex, OnceLock};
 
-pub const WRITE_TOOLS: [&str; 5] = [
+pub const WRITE_TOOLS: [&str; 7] = [
     "edit_file",
     "write_file",
     "delete_file",
     "bash",
     "run_tests",
+    "browser_click",
+    "browser_type",
 ];
 
 fn tool(name: &str, description: &str, properties: Value, required: &[&str]) -> Value {
@@ -32,7 +36,13 @@ fn tool(name: &str, description: &str, properties: Value, required: &[&str]) -> 
 
 pub fn tool_defs() -> Vec<Value> {
     vec![
-        tool("read_file", "Read a text file from the workspace and return its contents with line numbers.", json!({ "path": { "type": "string", "description": "Relative path inside the workspace." } }), &["path"]),
+        tool("browser_open", "Open a URL in a headless Chrome/Edge browser and return the page text, title and console errors. Read-only web automation.", json!({ "url": { "type": "string", "description": "http(s) or data: URL to open" } }), &["url"]),
+        tool("browser_snapshot", "Return the current browser page: URL, title, visible text (bounded), and buffered console errors.", json!({}), &[]),
+        tool("browser_click", "Click an element in the browser by CSS selector (side-effecting; requires approval in Agent mode, blocked in Plan).", json!({ "selector": { "type": "string" } }), &["selector"]),
+        tool("browser_type", "Type text into an input/textarea/contenteditable in the browser by CSS selector (side-effecting; requires approval, blocked in Plan).", json!({ "selector": { "type": "string" }, "text": { "type": "string" } }), &["selector", "text"]),
+        tool("browser_screenshot", "Capture a PNG screenshot of the current browser page. Returns the saved file path.", json!({ "path": { "type": "string", "description": "Optional output path inside the workspace; defaults to .cmd-ui/screenshots/" } }), &[]),
+        tool("browser_close", "Close the shared headless browser and free its profile.", json!({}), &[]),
+        tool("use_skill", "Load the full instructions of an available skill by name (see the Skills catalog in the system prompt).", json!({ "name": { "type": "string" } }), &["name"]),        tool("read_file", "Read a text file from the workspace and return its contents with line numbers.", json!({ "path": { "type": "string", "description": "Relative path inside the workspace." } }), &["path"]),
         tool("read_range", "Read a line range of a file (1-based, inclusive).", json!({ "path": { "type": "string" }, "start_line": { "type": "number" }, "end_line": { "type": "number" } }), &["path"]),
         tool("list_files", "List files in a workspace directory (recursive when recursive=true).", json!({ "path": { "type": "string" }, "recursive": { "type": "boolean" } }), &[]),
         tool("search_files", "Search the workspace for files whose path contains a query.", json!({ "query": { "type": "string" } }), &["query"]),
@@ -47,6 +57,7 @@ pub fn tool_defs() -> Vec<Value> {
         tool("git_diff", "Show the git diff for a path (default: whole workspace).", json!({ "path": { "type": "string" } }), &[]),
         tool("memory_search", "Search approved project/user memory for relevant facts.", json!({ "query": { "type": "string" } }), &["query"]),
         tool("memory_suggest", "Suggest a memory for the user to approve (does NOT save it as a record directly).", json!({ "text": { "type": "string" }, "tags": { "type": "array", "items": { "type": "string" } } }), &["text"]),        tool("invoke_subagent", "Delegate an independent task to a subagent with a clean context. Use agent=\"research\" for read-only codebase research, a custom agent name from the available subagents list, or omit agent for a general subagent. The subagent returns a concise report and its token usage counts toward the run.", json!({ "agent": { "type": "string" }, "prompt": { "type": "string", "description": "Task for the subagent." }, "description": { "type": "string" } }), &["prompt"]),
+        tool("invoke_subagents", "Run up to 4 read-only subagents in parallel on independent research tasks (each gets a clean context). Returns one combined report; token usage merges into the run.", json!({ "tasks": { "type": "array", "items": { "type": "object", "properties": { "agent": { "type": "string" }, "prompt": { "type": "string" } }, "required": ["prompt"] } } }), &["tasks"]),
         tool("fetch_url", "Fetch a public web page over http/https and return its visible text (bounded).", json!({ "url": { "type": "string" }, "max_chars": { "type": "number" } }), &["url"]),
         tool("write_artifact", "Save a reviewable deliverable (implementation plan, walkthrough, note, review) for the user in the Artifacts view. Re-writing the same kind+title in one run updates it.", json!({ "kind": { "type": "string" }, "title": { "type": "string" }, "content": { "type": "string" } }), &["title", "content"]),
     ]
@@ -56,6 +67,29 @@ pub fn validate_tool_args(name: &str, args: &Value) -> Result<(), String> {
     let Some(o) = args.as_object() else {
         return Err(format!("{}: arguments must be an object", name));
     };
+    if name == "invoke_subagents" {
+        let tasks = o
+            .get("tasks")
+            .and_then(|t| t.as_array())
+            .cloned()
+            .unwrap_or_default();
+        if tasks.is_empty() || tasks.len() > 4 {
+            return Err("invoke_subagents requires 1 to 4 tasks".into());
+        }
+        for (i, t) in tasks.iter().enumerate() {
+            let prompt = t
+                .get("prompt")
+                .and_then(|p| p.as_str())
+                .unwrap_or("")
+                .trim();
+            if prompt.is_empty() {
+                return Err(format!(
+                    "invoke_subagents task {} requires a non-empty prompt",
+                    i + 1
+                ));
+            }
+        }
+    }
     let need: &[&str] = match name {
         "read_file" => &["path"],
         "read_range" => &["path"],
@@ -68,6 +102,14 @@ pub fn validate_tool_args(name: &str, args: &Value) -> Result<(), String> {
         "memory_search" => &["query"],
         "memory_suggest" => &["text"],
         "invoke_subagent" => &["prompt"],
+        "invoke_subagents" => &["tasks"],
+        "browser_open" => &["url"],
+        "browser_click" => &["selector"],
+        "browser_type" => &["selector", "text"],
+        "browser_snapshot" => &[],
+        "browser_screenshot" => &[],
+        "browser_close" => &[],
+        "use_skill" => &["name"],
         "fetch_url" => &["url"],
         "write_artifact" => &["title", "content"],
         _ => &[],
@@ -190,11 +232,31 @@ pub fn summarize_tool(name: &str, args: &Value) -> String {
             arg_str(args, "agent").unwrap_or("general"),
             cap_str(arg_str(args, "prompt").unwrap_or(""), 80)
         ),
+        "invoke_subagents" => format!(
+            "Subagents: {} parallel task(s)",
+            args.get("tasks")
+                .and_then(|t| t.as_array())
+                .map(|a| a.len())
+                .unwrap_or(0)
+        ),
         "fetch_url" => format!("Fetch {}", cap_str(arg_str(args, "url").unwrap_or(""), 100)),
         "write_artifact" => format!(
             "Artifact: {}",
             cap_str(arg_str(args, "title").unwrap_or(""), 80)
         ),
+        "browser_open" => format!(
+            "Browser open {}",
+            cap_str(arg_str(args, "url").unwrap_or(""), 80)
+        ),
+        "browser_snapshot" => "Browser snapshot".into(),
+        "browser_click" => format!("Browser click {}", arg_str(args, "selector").unwrap_or("")),
+        "browser_type" => format!(
+            "Browser type into {}",
+            arg_str(args, "selector").unwrap_or("")
+        ),
+        "browser_screenshot" => "Browser screenshot".into(),
+        "browser_close" => "Browser close".into(),
+        "use_skill" => format!("Skill: {}", arg_str(args, "name").unwrap_or("")),
         _ => name.to_string(),
     }
 }
@@ -345,6 +407,30 @@ fn html_to_text(html: &str) -> String {
     lines.join("\n")
 }
 
+static BROWSER: OnceLock<Mutex<Option<Browser>>> = OnceLock::new();
+fn browser_slot() -> &'static Mutex<Option<Browser>> {
+    BROWSER.get_or_init(|| Mutex::new(None))
+}
+fn with_browser(f: impl FnOnce(&mut Browser) -> Result<String, String>) -> ToolOutcome {
+    let result = {
+        let mut guard = match browser_slot().lock() {
+            Ok(g) => g,
+            Err(_) => return out(false, "browser lock poisoned".to_string()),
+        };
+        if guard.is_none() {
+            match Browser::launch(BrowserConfig::default()) {
+                Ok(b) => *guard = Some(b),
+                Err(e) => return out(false, format!("browser launch failed: {}", e)),
+            }
+        }
+        let b = guard.as_mut().expect("browser present");
+        f(b)
+    };
+    match result {
+        Ok(text) => out(true, text),
+        Err(e) => out(false, format!("browser error: {}", e)),
+    }
+}
 /// Execute one tool call. `mode` is plan | agent | yolo. `approver` is needed
 /// for write/shell tools in Agent mode.
 pub fn execute_tool(
@@ -829,6 +915,11 @@ pub fn execute_tool(
                 Err(e) => out(false, format!("Error: {}", e)),
             }
         }
+        "invoke_subagents" => out(
+            false,
+            "Error: invoke_subagents is handled by the agent loop, not as a direct tool call."
+                .into(),
+        ),
         "invoke_subagent" => out(
             false,
             "Error: invoke_subagent is handled by the agent loop, not as a direct tool call."
@@ -858,6 +949,99 @@ pub fn execute_tool(
                 ),
                 Err(e) => out(false, format!("Error: {}", e)),
             }
+        }
+        other if other.starts_with("mcp__") => {
+            if mode == "plan" {
+                out(
+                    false,
+                    format!("MCP tool {} is not available in Plan mode.", other),
+                )
+            } else {
+                match cmdc_ext::mcp::call(root, other, args) {
+                    Ok(text) => out(true, text),
+                    Err(e) => out(false, format!("MCP error: {}", e)),
+                }
+            }
+        }
+        "use_skill" => {
+            let skills = cmdc_ext::skills::discover(root);
+            let name = arg_str(args, "name").unwrap_or("");
+            match cmdc_ext::skills::find(&skills, name) {
+                Some(s) => out(true, format!("# Skill: {}\n\n{}", s.name, s.body)),
+                None => out(
+                    false,
+                    format!(
+                        "Unknown skill: {}. Available: {}",
+                        name,
+                        skills
+                            .iter()
+                            .map(|s| s.name.as_str())
+                            .collect::<Vec<_>>()
+                            .join(", ")
+                    ),
+                ),
+            }
+        }
+        "browser_open" => with_browser(|b| {
+            let url = arg_str(args, "url").unwrap_or("");
+            b.open(url)?;
+            let snap = b.snapshot()?;
+            Ok(format!(
+                "Opened {}\nTitle: {}\n\n{}{}",
+                snap.url,
+                snap.title,
+                cap_str(&snap.text, 12000),
+                if snap.console.is_empty() {
+                    String::new()
+                } else {
+                    format!("\n\nConsole:\n{}", snap.console.join("\n"))
+                }
+            ))
+        }),
+        "browser_snapshot" => with_browser(|b| {
+            let s = b.snapshot()?;
+            Ok(format!(
+                "URL: {}\nTitle: {}\n\n{}{}",
+                s.url,
+                s.title,
+                cap_str(&s.text, 16000),
+                if s.console.is_empty() {
+                    String::new()
+                } else {
+                    format!("\n\nConsole:\n{}", s.console.join("\n"))
+                }
+            ))
+        }),
+        "browser_click" => with_browser(|b| {
+            b.click(arg_str(args, "selector").unwrap_or(""))
+                .map(|_| "clicked".to_string())
+        }),
+        "browser_type" => with_browser(|b| {
+            b.type_text(
+                arg_str(args, "selector").unwrap_or(""),
+                arg_str(args, "text").unwrap_or(""),
+            )
+            .map(|_| "typed".to_string())
+        }),
+        "browser_screenshot" => with_browser(|b| {
+            let path = match arg_str(args, "path") {
+                Some(p) if !p.trim().is_empty() => workspace::safe_resolve_real(root, p)?,
+                _ => {
+                    let dir = cmdc_core::store::cmd_ui_dir(root).join("screenshots");
+                    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+                    dir.join(format!("shot-{}.png", cmdc_core::jsutil::rand_hex(4)))
+                }
+            };
+            b.screenshot(&path)?;
+            Ok(format!("Screenshot saved to {}", path.display()))
+        }),
+        "browser_close" => {
+            if let Ok(mut g) = browser_slot().lock() {
+                if let Some(b) = g.take() {
+                    b.close();
+                }
+            }
+            out(true, "browser closed".to_string())
         }
         _ => out(false, format!("Error: unknown tool: {}", name)),
     }

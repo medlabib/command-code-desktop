@@ -470,10 +470,10 @@ pub fn run_selftest() -> i32 {
             "subagent gets a clean, read-only context",
             reqs.len() > 1
                 && reqs[1].messages.len() == 1
-                && !reqs[1].tools.iter().any(|t| {
-                    t["function"]["name"] == "write_file"
-                        || t["function"]["name"] == "invoke_subagent"
-                }),
+                && !reqs[1]
+                    .tools
+                    .iter()
+                    .any(|t| t["function"]["name"] == "write_file"),
         );
     }
 
@@ -590,6 +590,63 @@ pub fn run_selftest() -> i32 {
         println!("SELFTEST OK");
         0
     } else {
+        1
+    }
+}
+
+/// Live provider smoke test (`--live`): uses real credentials from the
+/// environment or ~/.commandcode/auth.json. Skipped (exit 0) when no key is
+/// configured, so CI and offline runs stay green.
+pub fn run_live_selftest() -> i32 {
+    use cmdc_agent::{provider_for_model, run_agent, AgentRun, AutoApprover};
+    use std::sync::atomic::AtomicBool;
+    use std::sync::Arc;
+    let key_present = cmdc_agent::cc_api_key().is_some();
+    println!("live: commandcode/byok key present: {}", key_present);
+    if !key_present {
+        println!("LIVE SKIP: no COMMAND_CODE_API_KEY/CMD_API_KEY or ~/.commandcode/auth.json");
+        return 0;
+    }
+    let model =
+        std::env::var("CCD_LIVE_MODEL").unwrap_or_else(|_| cmdc_agent::DEFAULT_MODEL.to_string());
+    let provider = provider_for_model(&model);
+    let cancel = Arc::new(AtomicBool::new(false));
+    let mut approver = AutoApprover;
+    let dir = std::env::temp_dir().join("ccd-live");
+    let _ = std::fs::create_dir_all(&dir);
+    let root = dir.display().to_string();
+    let outcome = run_agent(
+        AgentRun {
+            root: &root,
+            mode: "plan",
+            model: &model,
+            provider,
+            session_id: None,
+            run_id: "live-1",
+            max_turns: 2,
+            cancel,
+            depth: 0,
+            extra_system: None,
+            allowed_tools: None,
+            allow_subagents: false,
+        },
+        "Reply with exactly the single word PONG. Do not call any tools.",
+        &[],
+        None,
+        None,
+        &mut approver,
+        &mut |_| {},
+    );
+    let snippet: String = outcome.text.chars().take(160).collect();
+    println!(
+        "live ok={} aborted={} turns={} usage={} text={:?} err={:?}",
+        outcome.ok, outcome.aborted, outcome.turns, outcome.usage, snippet, outcome.error
+    );
+    if outcome.ok && !outcome.aborted && snippet.to_uppercase().contains("PONG") {
+        println!("LIVE OK");
+        0
+    } else {
+        println!("LIVE FAIL");
         1
     }
 }

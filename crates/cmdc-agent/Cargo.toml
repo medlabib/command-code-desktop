@@ -10,3 +10,5 @@ cmdc-core = { path = "../cmdc-core" }
 serde_json.workspace = true
 regex.workspace = true
 reqwest = { version = "0.12", default-features = false, features = ["blocking", "json", "native-tls"] }
+cmdc-browser = { path = "../cmdc-browser" }
+cmdc-ext = { path = "../cmdc-ext" }

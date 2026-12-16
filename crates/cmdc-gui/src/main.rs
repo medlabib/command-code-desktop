@@ -2,6 +2,8 @@
 //!
 //! Usage:
 //!   command-code-desktop [--workspace <path>] [--model <id>] [--mode plan|agent|yolo]
+//!   command-code-desktop --theme <id> --view cockpit|explorer|agents|memory|artifacts|settings
+//!   command-code-desktop --screenshot <png> [--demo] [--theme <id>] [--view <name>|review]
 //!   command-code-desktop --selftest      (headless end-to-end self test, no network)
 //!   command-code-desktop --version
 
@@ -11,6 +13,7 @@ mod app;
 mod selftest;
 mod theme;
 
+use app::LaunchOptions;
 use std::path::PathBuf;
 
 const VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -20,6 +23,10 @@ fn main() {
     let mut workspace: Option<PathBuf> = None;
     let mut model: Option<String> = None;
     let mut mode: Option<String> = None;
+    let mut theme: Option<String> = None;
+    let mut view: Option<String> = None;
+    let mut screenshot: Option<PathBuf> = None;
+    let mut demo = false;
     let mut selftest_flag = false;
     while let Some(a) = args.next() {
         match a.as_str() {
@@ -28,6 +35,11 @@ fn main() {
                 return;
             }
             "--selftest" => selftest_flag = true,
+            "--live" => {
+                let code = selftest::run_live_selftest();
+                std::process::exit(code);
+            }
+            "--demo" => demo = true,
             "--workspace" | "-w" => {
                 if let Some(p) = args.next() {
                     workspace = Some(PathBuf::from(p));
@@ -35,9 +47,18 @@ fn main() {
             }
             "--model" | "-m" => model = args.next(),
             "--mode" => mode = args.next(),
+            "--theme" => theme = args.next(),
+            "--view" => view = args.next(),
+            "--screenshot" => {
+                if let Some(p) = args.next() {
+                    screenshot = Some(PathBuf::from(p));
+                }
+            }
             "--help" | "-h" => {
                 println!("Command Code Desktop {}", VERSION);
                 println!("Usage: command-code-desktop [--workspace <path>] [--model <id>] [--mode plan|agent|yolo]");
+                println!("       command-code-desktop --theme <id> --view cockpit|explorer|agents|memory|artifacts|settings");
+                println!("       command-code-desktop --screenshot <png> [--demo] [--theme <id>] [--view <name>|review]");
                 println!("       command-code-desktop --selftest");
                 return;
             }
@@ -52,15 +73,28 @@ fn main() {
         let code = selftest::run_selftest();
         std::process::exit(code);
     }
-    let root = workspace
-        .map(|p| p.display().to_string())
-        .or_else(|| {
-            std::env::current_dir()
-                .ok()
-                .map(|p| p.display().to_string())
-        })
-        .unwrap_or_else(|| ".".to_string());
-    if let Err(e) = app::run_gui(root, model, mode) {
+    let root = if screenshot.is_some() && demo {
+        app::seed_demo_workspace()
+    } else {
+        workspace
+            .map(|p| p.display().to_string())
+            .or_else(|| {
+                std::env::current_dir()
+                    .ok()
+                    .map(|p| p.display().to_string())
+            })
+            .unwrap_or_else(|| ".".to_string())
+    };
+    let opts = LaunchOptions {
+        root,
+        model,
+        mode,
+        theme,
+        view,
+        screenshot,
+        demo,
+    };
+    if let Err(e) = app::run_gui(opts) {
         eprintln!("failed to start GUI: {}", e);
         std::process::exit(1);
     }

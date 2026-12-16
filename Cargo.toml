@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/cmdc-core", "crates/cmdc-agent", "crates/cmdc-gui"]
+members = ["crates/*"]
 
 [workspace.package]
 version = "0.0.1"

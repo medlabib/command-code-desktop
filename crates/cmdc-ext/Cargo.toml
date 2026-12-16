@@ -1,0 +1,10 @@
+[package]
+name = "cmdc-ext"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Extensions for Command Code Desktop: MCP client, skills, plugins and hooks"
+
+[dependencies]
+regex.workspace = true
+serde_json.workspace = true

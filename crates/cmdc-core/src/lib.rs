@@ -12,6 +12,7 @@ pub mod context_snapshot;
 pub mod jsutil;
 pub mod memory;
 pub mod memory_index;
+pub mod review;
 pub mod scheduler;
 pub mod secrets;
 pub mod sessions;
