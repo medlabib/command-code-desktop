@@ -4544,7 +4544,31 @@ impl App {
                     .auto_shrink([false, false])
                     .stick_to_bottom(true)
                     .id_salt("chat-scroll")
+                .max_height((ui.available_height() - 215.0).max(140.0))
                     .show(ui, |ui| {
+                if self.chat.is_empty() {
+                    ui.add_space(26.0);
+                    ui.vertical_centered(|ui| {
+                        ui.label(RichText::new("Command Code").strong().size(22.0).color(theme::accent()));
+                        ui.label(RichText::new("Ask anything about this workspace.").color(theme::dim()));
+                        ui.label(RichText::new("Edits, tests, git, memory, browser & agents — type below.").size(11.0).color(theme::dim()));
+                        ui.add_space(10.0);
+                        ui.label(RichText::new("Suggestions").size(10.0).color(theme::dim()));
+                        for (label, prompt) in [
+                            ("Explain this codebase", "Explain the structure of this project and where the main entry points are."),
+                            ("Review my changes", "Review my current uncommitted changes and summarize the risks."),
+                            ("/help", "/help"),
+                        ] {
+                            if ui.button(label).on_hover_text(prompt).clicked() {
+                                self.input = prompt.to_string();
+                            }
+                            ui.add_space(3.0);
+                        }
+                        ui.add_space(10.0);
+                        ui.label(RichText::new("Type in the box at the bottom · Ctrl+Enter to send").size(11.0).color(theme::accent()));
+                    });
+                    ui.add_space(14.0);
+                }
                         if self.chat.is_empty() {
                             ui.label(
                                 RichText::new("Ask the agent to inspect, explain or change the workspace. Edits and shell commands are staged and need approval in Agent mode. Use @path to attach files and /help for slash commands.")
